@@ -1,0 +1,178 @@
+{
+  "V2": {
+    "intent": 142,
+    "joint": 114,
+    "candidate": 101,
+    "bad": [
+      4,
+      10,
+      41,
+      42,
+      48,
+      49,
+      53,
+      56,
+      57,
+      58,
+      59,
+      63,
+      67,
+      68,
+      71,
+      74,
+      77,
+      80,
+      95,
+      96,
+      131,
+      132,
+      136
+    ],
+    "by_class": {
+      "NAV_HOME": [
+        17,
+        17
+      ],
+      "NAV_DESTINATION": [
+        20,
+        15
+      ],
+      "BUS_QUERY": [
+        20,
+        8
+      ],
+      "MSG_CONTACT": [
+        18,
+        9
+      ],
+      "CALL_CONTACT": [
+        20,
+        18
+      ],
+      "COMPANION_CHAT": [
+        19,
+        19
+      ],
+      "CLARIFY": [
+        9,
+        9
+      ],
+      "UNSUPPORTED": [
+        19,
+        19
+      ]
+    }
+  },
+  "q25": {
+    "intent": 154,
+    "joint": 141,
+    "candidate": 89,
+    "bad": [
+      48,
+      60,
+      68,
+      99
+    ],
+    "by_class": {
+      "NAV_HOME": [
+        19,
+        19
+      ],
+      "NAV_DESTINATION": [
+        20,
+        19
+      ],
+      "BUS_QUERY": [
+        20,
+        13
+      ],
+      "MSG_CONTACT": [
+        18,
+        14
+      ],
+      "CALL_CONTACT": [
+        20,
+        19
+      ],
+      "COMPANION_CHAT": [
+        19,
+        19
+      ],
+      "CLARIFY": [
+        18,
+        18
+      ],
+      "UNSUPPORTED": [
+        20,
+        20
+      ]
+    }
+  },
+  "q35": {
+    "intent": 147,
+    "joint": 132,
+    "candidate": 108,
+    "bad": [
+      10,
+      26,
+      48,
+      49,
+      53,
+      59,
+      60,
+      63,
+      67,
+      74,
+      80,
+      99,
+      126,
+      131,
+      136,
+      139
+    ],
+    "by_class": {
+      "NAV_HOME": [
+        19,
+        19
+      ],
+      "NAV_DESTINATION": [
+        20,
+        16
+      ],
+      "BUS_QUERY": [
+        20,
+        14
+      ],
+      "MSG_CONTACT": [
+        19,
+        15
+      ],
+      "CALL_CONTACT": [
+        20,
+        19
+      ],
+      "COMPANION_CHAT": [
+        18,
+        18
+      ],
+      "CLARIFY": [
+        13,
+        13
+      ],
+      "UNSUPPORTED": [
+        18,
+        18
+      ]
+    }
+  },
+  "(1, 2)": {
+    "first_only": 18,
+    "second_only": 9,
+    "p": 0.12207812070846558
+  },
+  "(1, 0)": {
+    "first_only": 28,
+    "second_only": 1,
+    "p": 1.1175870895385742e-07
+  }
+}

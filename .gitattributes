@@ -1,0 +1,13 @@
+# Keep experiment hashes stable across Windows and Raspberry Pi checkouts.
+hardware/edge_router/** -text
+hardware/voice/applications.toml text eol=lf
+*.sh text eol=lf
+*.service text eol=lf
+*.py text eol=lf
+hardware/edge_router/**/*.py -text
+*.zip binary
+*.gz binary
+*.pdf binary
+*.apk binary
+*.otf binary
+*.safetensors binary

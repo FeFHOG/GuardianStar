@@ -1,0 +1,1071 @@
+[
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "score"
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "score"
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "score"
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_HOME",
+    "slots": {},
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "青松公园南门"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "市二院"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "春华社区食堂"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "东湖路邮局"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "长安街六号"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "人民医院"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "人民医院站旁边的药房"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "江边公园西门"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "文化馆"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "幸福路菜市场"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "老年活动中心"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unresolved"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "missing destination"
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "市图书馆"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "score"
+  },
+  {
+    "status": "candidate",
+    "intent": "NAV_DESTINATION",
+    "slots": {
+      "destination": "社区卫生服务站"
+    },
+    "queue": "guardianstar.app.navigation",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "六路",
+      "station_name": "和平路站"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "十二路",
+      "station_name": "人民广场站",
+      "direction": "火车站"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "三路"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "十五路",
+      "station_name": "市医院站"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "score"
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "二十七路",
+      "station_name": "南门站"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "八路"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "四十二路",
+      "station_name": "西湖路站"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "十一路"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "五路"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "六十九路",
+      "station_name": "建设路站"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "五十六路",
+      "station_name": "望江站"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "三十三路",
+      "direction": "北客站"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "七路",
+      "station_name": "东门站"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "BUS_QUERY",
+    "slots": {
+      "line_name": "二路",
+      "station_name": "文化宫站"
+    },
+    "queue": "guardianstar.app.bus",
+    "confirmation_required": false
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "station"
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "女儿",
+      "content": "我已经到楼下了",
+      "msg_type": "voice"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "王阿姨",
+      "content": "明天我不去跳舞了",
+      "msg_type": "text"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "老伴",
+      "content": "晚饭在锅里，别忘了热",
+      "msg_type": "voice"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "小林",
+      "content": "药买到了",
+      "msg_type": "voice"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "孙子",
+      "content": "周末记得带伞",
+      "msg_type": "text"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "content": "复诊时间我记下了",
+      "msg_type": "voice",
+      "target_name": "张医生"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "missing content"
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "邻居李姐",
+      "content": "我买菜回来再还她碗",
+      "msg_type": "voice"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "陈老师",
+      "content": "我明早晚些到",
+      "msg_type": "text"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "妹妹",
+      "content": "家里钥匙在花盆下面",
+      "msg_type": "voice"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "老周",
+      "content": "今天公园里人挺多",
+      "msg_type": "voice"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "小芳",
+      "content": "菜我已经洗好了",
+      "msg_type": "text"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "社区医生",
+      "content": "血压本子放在桌上",
+      "msg_type": "voice"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "外孙",
+      "content": "不用来接我",
+      "msg_type": "voice"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "阿珍",
+      "content": "今晚的戏我不去了",
+      "msg_type": "text"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "MSG_CONTACT",
+    "slots": {
+      "target_name": "赵叔",
+      "msg_type": "voice",
+      "content": "我回家了"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "周阿姨",
+      "call_type": "audio"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "女儿",
+      "call_type": "video"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "王师傅",
+      "call_type": "audio"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "孙女",
+      "call_type": "video"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "老伴",
+      "call_type": "audio"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "陈医生",
+      "call_type": "video"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "小刘",
+      "call_type": "audio"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "外孙",
+      "call_type": "video"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "邻居李姐",
+      "call_type": "audio"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "儿子",
+      "call_type": "video"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "张老师",
+      "call_type": "audio"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "妹妹",
+      "call_type": "video"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "赵叔",
+      "call_type": "audio"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "社区护士",
+      "call_type": "video"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "老周",
+      "call_type": "audio"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "CALL_CONTACT",
+    "slots": {
+      "target_name": "孙子",
+      "call_type": "video"
+    },
+    "queue": "guardianstar.app.contacts",
+    "confirmation_required": true
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "candidate",
+    "intent": "COMPANION_CHAT",
+    "slots": {},
+    "queue": "guardianstar.app.companion",
+    "confirmation_required": false
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unresolved"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "line"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "score"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "multiple"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unresolved"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "multiple"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "multiple"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unresolved"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unresolved"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unresolved"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unresolved"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unresolved"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unresolved"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "score"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "multiple"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "score"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "clarify",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "score"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  },
+  {
+    "status": "unsupported",
+    "intent": null,
+    "slots": {},
+    "queue": null,
+    "reason": "unsupported"
+  }
+]

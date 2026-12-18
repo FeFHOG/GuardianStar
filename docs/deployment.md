@@ -43,10 +43,10 @@ dotnet run --project software/GuardianStar.Cloud --urls http://127.0.0.1:5080
 
 ```bash
 dotnet workload install android
-dotnet build software/GuardianStar.Family
+dotnet build software/GuardianStar.Family -c Debug -p:EmbedAssembliesIntoApk=true
 ```
 
-可使用本机生成的[调试 APK](../software/GuardianStar.Family/bin/GuardianStar-Family-debug.apk)联调。构建产物由 Git 忽略。
+仓库保留了[原有调试 APK](../deploy/GuardianStar-Family-debug.apk)。该包可能依赖开发机快速部署，独立安装请使用以上命令重建并选取输出目录中签名后的 APK。正式分发需要自行签名。
 
 在手机首次打开连接设置时填 HTTPS 服务地址、设备编号和家属密钥，并同意告警通知权限。手机预案需要单独填设备密钥。允许定位后可附上最近的有效手机位置。家属可查看告警、抓拍和近实时场景帧、轨迹与回忆录，确认已响应，或打开系统拨号器。手机预案可长按发送 SOS、保留失败的提交，以及将录音送云端转写。
 
@@ -58,3 +58,7 @@ dotnet build software/GuardianStar.Cloud
 ```
 
 [RabbitMQ](https://www.rabbitmq.com/docs/confirms) · [GTFS-Realtime](https://gtfs.org/documentation/realtime/reference/) · [VoxCPM2 服务](https://github.com/vllm-project/vllm-omni/blob/main/recipes/OpenBMB/VoxCPM2.md) · [Android 工具链](https://learn.microsoft.com/dotnet/android/getting-started/installation/dependencies)
+
+## 独立云控后台
+
+[管理站配置、模拟演示和联调测试](admin.md)

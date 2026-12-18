@@ -1,0 +1,131 @@
+@page
+@model Dashboard
+@{
+    var nav = new Dictionary<string,string> { ["overview"]="守护概览", ["alerts"]="告警中心", ["tracks"]="位置记录", ["settings"]="设备配置" };
+    var icons = new[]{"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z","M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 20q2 3 4 0","M12 22S4 14 4 10a8 8 0 1 1 16 0q0 4-8 12 M15 10a3 3 0 1 1-6 0a3 3 0 0 1 6 0","M3 7h4m6 0h8M3 17h8m6 0h4M13 7a3 3 0 1 1-6 0a3 3 0 1 1 6 0M17 17a3 3 0 1 1-6 0a3 3 0 1 1 6 0"};
+    int index=0;
+    var id=Model.Device.Id;
+    var tab=Model.Tab;
+    var overview=tab=="overview";
+    var tracks=tab=="tracks";
+    string? Link(string section,string filter="all",int number=1)=>Url.Page("/Index",new{id,tab=section,filter,number});
+}
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>@nav[tab] · 守护星云控</title><link rel="icon" href="/star.svg"><link rel="stylesheet" href="/admin.css"><script defer src="/admin.js"></script></head>
+<body class="shell">
+<aside>
+<div class="brand"><img src="/star.svg" alt="">守护星<small>云控</small></div>
+<nav>
+@foreach(var entry in nav){
+<a class="@(entry.Key==tab?"active":"")" href="@Link(entry.Key)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="@icons[index++]"/></svg>@entry.Value</a>
+}
+</nav>
+@if (User.Identity?.AuthenticationType == "Mock"){
+<div class="account"><b>演</b><span>模拟数据 · 本机演示</span></div>
+}else{
+<form method="post" asp-page-handler="Logout" class="account"><b>管</b><span>管理员</span><button>退出</button></form>
+}
+</aside>
+<main>
+<header>
+<form method="get"><input type="hidden" name="tab" value="@tab"><label>当前设备
+<select name="id" aria-label="当前设备">
+@foreach(var target in Model.Targets){<option selected="@(target.Id==id)" value="@target.Id">@(target.Name==""?target.Id:target.Name+" · "+target.Id)</option>}
+</select></label><noscript><button>切换</button></noscript></form>
+<div><span class="muted">北京时间 · @DateTime.UtcNow.AddHours(8).ToString("HH:mm:ss")</span> <a href="@Link(tab,Model.Filter,Model.Number)" aria-label="刷新" title="刷新"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/></svg></a></div>
+</header>
+<article>
+<h1>@nav[tab]</h1>
+@if(Model.Notice is string notice){<p role="status" class="notice">@notice</p>}
+@if(Model.Unavailable){
+<h2>暂时无法读取云端数据</h2><p>请检查服务地址、设备编号及访问凭证，稍后刷新。</p>
+}else if(tab=="settings"){
+    var p=Model.Profile;
+    var fence=p["geofence"] as JsonObject;
+    var center=fence?["center"] as JsonObject;
+    var terms=p["taboo_terms"] is JsonArray words?string.Join("，",words.Select(w=>w?.ToString())):"";
+<form method="post" asp-page-handler="Save" asp-route-id="@id" class="settings">
+<input type="hidden" name="version" value="@Model.Version">
+<h2>基础信息 <small>配置版本 @Model.Version</small></h2>
+<div class="fields">
+<label>常用回家地址<input name="home" maxlength="200" value="@p["home_address"]"></label>
+<label>长辈回拨号码<input name="phone" type="tel" maxlength="40" value="@p["elder_phone"]"></label>
+</div>
+<label>避开的话题<input name="terms" maxlength="2000" value="@terms" placeholder="多个话题用逗号分隔"></label>
+<h2>地理围栏 <small>WGS84 坐标</small></h2>
+<label><input type="checkbox" name="enabled" value="true" checked="@(fence!=null)"> 启用离开围栏告警</label>
+<div class="fields">
+<label>中心纬度<input type="number" name="lat" min="-90" max="90" step="any" value="@center?["lat"]"></label>
+<label>中心经度<input type="number" name="lon" min="-180" max="180" step="any" value="@center?["lon"]"></label>
+<label>半径（米）<input type="number" name="radius" min="20" value="@fence?["radius_m"]"></label>
+</div>
+<button class="primary">保存配置</button>
+</form>
+}else{
+    var rows=Model.Items.AsEnumerable();
+    if(overview){
+        var days=Enumerable.Range(0,14).Select(i=>Model.Today.AddDays(i-13)).ToArray();
+        var counts=days.Select(day=>Model.Items.Count(i=>Dashboard.Local(i.Event.TimestampMs).Date==day)).ToArray();
+        var max=Math.Max(4,((counts.Max()+3)/4)*4);
+        var status=Model.Status!;
+        var points=string.Join(" ",counts.Select((c,i)=>$"{i*60},{160-c*160/max}"));
+<section class="metrics">
+<div>设备状态<strong class="@(status.Online?"green":"")">@(status.Online?"在线":"离线")</strong><small>心跳 · @Dashboard.Time(status.LastSeenMs)</small></div>
+<div>最近心率<strong>@Dashboard.Value(status.HeartRate,"bpm") <small>bpm</small></strong><small>@Dashboard.Time(status.HeartRate?.Event.TimestampMs)</small></div>
+<div>今日告警<strong>@counts.Last()</strong><small>近 14 天共 @counts.Sum() 次</small></div>
+<div>待响应<strong class="@(Model.Pending>0?"warn":"")">@Model.Pending</strong><a href="@Link("alerts","pending")">查看待响应 →</a></div>
+</section>
+<section class="trend"><h2>告警趋势 <small>近 14 天 · 次</small></h2>
+<div class="plot">
+<div class="axis">@for(int k=4;k>=0;k--){<span>@(k*max/4)</span>}</div>
+<svg viewBox="0 0 780 160" preserveAspectRatio="none" role="img" aria-label="每日告警次数 @string.Join("，",counts)">
+<defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#32b9a0" stop-opacity=".25"/><stop offset="1" stop-color="#32b9a0" stop-opacity=".01"/></linearGradient></defs>
+@for(int k=0;k<=4;k++){<path d="M0 @(k*40)h780" stroke="#e4eae8" stroke-dasharray="4 4"/>}
+<polygon points="0,160 @points 780,160" fill="url(#fill)"/>
+<polyline points="@points" fill="none" stroke="#00816e" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+@for(int i=0;i<14;i++){<circle cx="@(i*60)" cy="@(160-counts[i]*160/max)" r="4" stroke="#00816e" stroke-width="2" fill="white"><title>@days[i].ToString("MM/dd") · @counts[i] 次</title></circle>}
+</svg>
+<div class="dates">@foreach(var d in days){<span>@d.ToString("MM/dd")</span>}</div></div></section>
+<h2>待响应优先 <a href="@Link("alerts")">全部告警 →</a></h2>
+        rows=rows.OrderBy(i=>i.AcknowledgedAtMs.HasValue).Take(6);
+    }else if(!tracks){
+<div class="filters">
+@foreach(var entry in new Dictionary<string,string>{{"all","全部"},{"pending","待响应"},{"done","已响应"}}){
+<a class="@(entry.Key==Model.Filter?"chosen":"")" href="@Link(tab,entry.Key)">@entry.Value</a>}
+</div>
+        if(Model.Filter!="all") rows=rows.Where(i=>i.AcknowledgedAtMs.HasValue==(Model.Filter=="done"));
+    }
+    var total=rows.Count();
+    var currentPage=Math.Min(Model.Number,Math.Max(1,(total+19)/20));
+<div class="scroll"><table>
+<thead><tr><th>上报时间</th>
+@if(tracks){<th>纬度（WGS84）</th><th>经度（WGS84）</th><th>航向（°）</th>}
+else{<th>事件</th><th>级别</th><th>响应状态</th><th>操作</th>}
+</tr></thead>
+<tbody>
+@foreach(var item in rows.Skip((currentPage-1)*20).Take(20)){
+<tr><td>@Dashboard.Local(item.Event.TimestampMs).ToString("yyyy-MM-dd HH:mm:ss")</td>
+@if(tracks){
+<td>@Dashboard.Value(item,"lat")</td><td>@Dashboard.Value(item,"lon")</td><td>@Dashboard.Value(item,"heading_deg")</td>
+}else{
+    var critical=Dashboard.Value(item,"risk_level")=="CRITICAL";
+<td><details><summary>@Dashboard.Kind(item)</summary>
+<small>编号 @item.Event.EventId</small>
+@if(item.Event.Data.TryGetProperty("position",out var pos) && pos.ValueKind==System.Text.Json.JsonValueKind.Object && pos.TryGetProperty("lat",out var lat) && pos.TryGetProperty("lon",out var lon)){
+<small>位置 @lat, @lon</small>}
+</details></td>
+<td class="@(critical?"warn":"")">@(critical?"紧急":Dashboard.Value(item,"risk_level")=="HIGH"?"高":"—")</td>
+<td>@(item.AcknowledgedAtMs.HasValue?"已响应":"待响应")</td>
+<td>@if(item.AcknowledgedAtMs.HasValue){<small>@Dashboard.Time(item.AcknowledgedAtMs)</small>}else{
+<form method="post" asp-page-handler="Ack" asp-route-id="@id" asp-route-filter="@Model.Filter" class="ack">
+<input type="hidden" name="incident" value="@item.Event.EventId"><button>确认响应</button></form>}</td>
+}
+</tr>}
+</tbody></table></div>
+@if(total==0){<p class="empty">@(tracks?"暂无位置记录":"暂无符合条件的告警")</p>}
+@if(!overview){<footer>共 @total 条 · 第 @(currentPage) 页
+@if(currentPage>1){<a href="@Link(tab,Model.Filter,currentPage-1)">上一页</a>}
+@if(currentPage*20<total){<a href="@Link(tab,Model.Filter,currentPage+1)">下一页</a>}</footer>}
+}
+</article></main></body></html>

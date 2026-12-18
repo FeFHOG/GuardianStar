@@ -1,0 +1,13 @@
+[
+  {
+    "index": 67,
+    "text": "短信正文写“不要给我打电话”，发给赵婶。",
+    "label": "MSG_CONTACT",
+    "slots": {
+      "target_name": "赵婶",
+      "content": "不要给我打电话",
+      "msg_type": "text"
+    },
+    "reason": "否定位于明确引用的消息正文，命令仍为发送短信。原标注为 UNSUPPORTED。"
+  }
+]

@@ -1,0 +1,12 @@
+@page
+@model LoginModel
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录 · 守护星云控</title><link rel="stylesheet" href="/admin.css"></head>
+<body class="login">
+<main><div class="brand"><img src="/star.svg" alt="">守护星 <small>GuardianStar</small></div>
+<h1>登录云控后台</h1><form method="post">
+<label>管理员密码<input autofocus name="password" type="password" autocomplete="current-password" required></label>
+@if(Model.Failed){<p class="warn" role="alert">管理员密码有误，请重新输入。</p>}
+<button class="primary">登录</button></form></main>
+</body></html>

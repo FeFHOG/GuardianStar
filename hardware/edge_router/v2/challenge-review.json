@@ -1,0 +1,957 @@
+[
+  {
+    "text": "唉，别在外头转了，送我回自家那边吧。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "score"
+    },
+    "exact": false
+  },
+  {
+    "text": "我这就收摊，路线帮我指回住处。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "score"
+    },
+    "exact": false
+  },
+  {
+    "text": "今天先不逛了，领我归家。",
+    "output": {
+      "status": "candidate",
+      "intent": "NAV_HOME",
+      "slots": {},
+      "queue": "guardianstar.app.navigation",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "咱回家去，路上慢慢告诉我往哪拐。",
+    "output": {
+      "status": "candidate",
+      "intent": "NAV_HOME",
+      "slots": {},
+      "queue": "guardianstar.app.navigation",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "把导航终点换成我家，出发吧。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "score"
+    },
+    "exact": false
+  },
+  {
+    "text": "哦，我到街口了，开始返家的路线吧。",
+    "output": {
+      "status": "candidate",
+      "intent": "NAV_HOME",
+      "slots": {},
+      "queue": "guardianstar.app.navigation",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "从这个巷口步行回我家，替我领路。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "score"
+    },
+    "exact": false
+  },
+  {
+    "text": "不去药店了，回自己的家，开导航。",
+    "output": {
+      "status": "candidate",
+      "intent": "NAV_HOME",
+      "slots": {},
+      "queue": "guardianstar.app.navigation",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "把我送到锦屏巷七号的程师傅修鞋铺。",
+    "output": {
+      "status": "candidate",
+      "intent": "NAV_DESTINATION",
+      "slots": {
+        "destination": "锦屏巷七号的程师傅修鞋铺"
+      },
+      "queue": "guardianstar.app.navigation",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "嘿，走路去云栖苑东门，麻烦带一下路。",
+    "output": {
+      "status": "candidate",
+      "intent": "NAV_DESTINATION",
+      "slots": {
+        "destination": "云栖苑东门"
+      },
+      "queue": "guardianstar.app.navigation",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "终点换成槐花里社区服务站，我们过去。",
+    "output": {
+      "status": "candidate",
+      "intent": "NAV_DESTINATION",
+      "slots": {
+        "destination": "槐花里社区服务站"
+      },
+      "queue": "guardianstar.app.navigation",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "先别回家，去柳荫街的万福药房怎么走？",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "cancel"
+    },
+    "exact": false
+  },
+  {
+    "text": "我想去青萝湖边的观景亭，给指条路。",
+    "output": {
+      "status": "candidate",
+      "intent": "NAV_DESTINATION",
+      "slots": {
+        "destination": "青萝湖边的观景亭"
+      },
+      "queue": "guardianstar.app.navigation",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "带我到绣球胡同二十号的顾医生诊所。",
+    "output": {
+      "status": "candidate",
+      "intent": "NAV_DESTINATION",
+      "slots": {
+        "destination": "绣球胡同二十号的顾医生诊所"
+      },
+      "queue": "guardianstar.app.navigation",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "今天去白塔桥老年食堂，帮我开步行路线。",
+    "output": {
+      "status": "candidate",
+      "intent": "NAV_DESTINATION",
+      "slots": {
+        "destination": "白塔桥老年食堂"
+      },
+      "queue": "guardianstar.app.navigation",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "去玉泉路公交枢纽，坐公交还是走路都告诉我。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "multiple"
+    },
+    "exact": false
+  },
+  {
+    "text": "哎，四十六路经过竹影街站还要等几分？",
+    "output": {
+      "status": "candidate",
+      "intent": "BUS_QUERY",
+      "slots": {
+        "line_name": "四十六路",
+        "station_name": "竹影街站"
+      },
+      "queue": "guardianstar.app.bus",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "到钟鼓楼方向的七十三路开到哪了？",
+    "output": {
+      "status": "candidate",
+      "intent": "BUS_QUERY",
+      "slots": {
+        "line_name": "七十三路",
+        "station_name": "鼓楼"
+      },
+      "queue": "guardianstar.app.bus",
+      "confirmation_required": false
+    },
+    "exact": false
+  },
+  {
+    "text": "看看二十九路下一班啥时候来。",
+    "output": {
+      "status": "candidate",
+      "intent": "BUS_QUERY",
+      "slots": {
+        "line_name": "二十九路"
+      },
+      "queue": "guardianstar.app.bus",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "我在栖霞路站，等的六十二路到没到？",
+    "output": {
+      "status": "candidate",
+      "intent": "BUS_QUERY",
+      "slots": {
+        "line_name": "六十二路",
+        "station_name": "栖霞路站"
+      },
+      "queue": "guardianstar.app.bus",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "往新港客运站的十八路还要多大会儿？",
+    "output": {
+      "status": "candidate",
+      "intent": "BUS_QUERY",
+      "slots": {
+        "line_name": "十八路",
+        "station_name": "往新港客运站",
+        "direction": "的"
+      },
+      "queue": "guardianstar.app.bus",
+      "confirmation_required": false
+    },
+    "exact": false
+  },
+  {
+    "text": "九十一路到白鹭洲站还有几站？",
+    "output": {
+      "status": "candidate",
+      "intent": "BUS_QUERY",
+      "slots": {
+        "line_name": "九十一路",
+        "station_name": "白鹭洲站"
+      },
+      "queue": "guardianstar.app.bus",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "别查回家路线，就帮我瞅瞅四路公交多久到。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "cancel"
+    },
+    "exact": false
+  },
+  {
+    "text": "三十七路开往南苑的车到银杏站没？",
+    "output": {
+      "status": "candidate",
+      "intent": "BUS_QUERY",
+      "slots": {
+        "line_name": "三十七路",
+        "station_name": "银杏站",
+        "direction": "南苑"
+      },
+      "queue": "guardianstar.app.bus",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "跟梅婶说我菜买齐了，先不要去市场，再把这话发语音。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "multiple"
+    },
+    "exact": false
+  },
+  {
+    "text": "用短信告诉许伯伯明早不必等我吃早饭。",
+    "output": {
+      "status": "candidate",
+      "intent": "MSG_CONTACT",
+      "slots": {
+        "target_name": "许伯伯",
+        "content": "明早不必等我吃早饭",
+        "msg_type": "text"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": true
+  },
+  {
+    "text": "给佩兰捎个话，叫她别替我预约挂号，发语音就好。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "missing content"
+    },
+    "exact": false
+  },
+  {
+    "text": "哎呀，给阿哲发文字，说我不去西门接他了。",
+    "output": {
+      "status": "candidate",
+      "intent": "MSG_CONTACT",
+      "slots": {
+        "target_name": "阿哲",
+        "content": "我不去西门接他了",
+        "msg_type": "text"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": true
+  },
+  {
+    "text": "告诉我家老大晚点给我回电话，发条消息。",
+    "output": {
+      "status": "candidate",
+      "intent": "MSG_CONTACT",
+      "slots": {
+        "target_name": "老大",
+        "content": "晚点给我回电话",
+        "msg_type": "voice"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": false
+  },
+  {
+    "text": "把“别给我买点心，我已经吃过了”用文字发给冯姨。",
+    "output": {
+      "status": "candidate",
+      "intent": "MSG_CONTACT",
+      "slots": {
+        "target_name": "冯姨",
+        "content": "别给我买点心，我已经吃过了",
+        "msg_type": "text"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": true
+  },
+  {
+    "text": "发段语音给康医生，复查先不约，我过两天再问。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "score"
+    },
+    "exact": false
+  },
+  {
+    "text": "给小满发个短信：不用来接我，改天再去公园。",
+    "output": {
+      "status": "candidate",
+      "intent": "MSG_CONTACT",
+      "slots": {
+        "target_name": "小满",
+        "content": "不用来接我，改天再去公园",
+        "msg_type": "text"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": true
+  },
+  {
+    "text": "麻烦拨通穆大姐的普通电话，我有件衣服落她那了。",
+    "output": {
+      "status": "candidate",
+      "intent": "CALL_CONTACT",
+      "slots": {
+        "target_name": "穆大姐的普",
+        "call_type": "video"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": false
+  },
+  {
+    "text": "我想看看小外甥，替我开视频。",
+    "output": {
+      "status": "candidate",
+      "intent": "CALL_CONTACT",
+      "slots": {
+        "target_name": "小外甥",
+        "call_type": "video"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": true
+  },
+  {
+    "text": "给陆先生去个语音电话，不用视频。",
+    "output": {
+      "status": "candidate",
+      "intent": "CALL_CONTACT",
+      "slots": {
+        "target_name": "陆先生",
+        "call_type": "audio"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": true
+  },
+  {
+    "text": "喂，和阿蓉视频一下吧。",
+    "output": {
+      "status": "candidate",
+      "intent": "CALL_CONTACT",
+      "slots": {
+        "target_name": "阿蓉",
+        "call_type": "video"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": true
+  },
+  {
+    "text": "找一下韩师傅，打普通电话问问修好了没有。",
+    "output": {
+      "status": "candidate",
+      "intent": "CALL_CONTACT",
+      "slots": {
+        "target_name": "韩师傅",
+        "call_type": "audio"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": true
+  },
+  {
+    "text": "想见见曾孙，帮我拨视频过去。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "missing target_name"
+    },
+    "exact": false
+  },
+  {
+    "text": "不用视频，接通陶姨的语音电话就成。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "cancel"
+    },
+    "exact": false
+  },
+  {
+    "text": "请呼叫乔护士，开视频说一下用药的事。",
+    "output": {
+      "status": "candidate",
+      "intent": "CALL_CONTACT",
+      "slots": {
+        "target_name": "乔护士",
+        "call_type": "video"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": true
+  },
+  {
+    "text": "以前我们住在河埠头，夏天都在井边乘凉。",
+    "output": {
+      "status": "candidate",
+      "intent": "COMPANION_CHAT",
+      "slots": {},
+      "queue": "guardianstar.app.companion",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "欸，今天想起父亲教我骑车那会儿了。",
+    "output": {
+      "status": "candidate",
+      "intent": "COMPANION_CHAT",
+      "slots": {},
+      "queue": "guardianstar.app.companion",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "孩子们长大离家后，过年就安静多啦。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unsupported"
+    },
+    "exact": false
+  },
+  {
+    "text": "我最近爱听老唱片，一首歌能想起好多事。",
+    "output": {
+      "status": "candidate",
+      "intent": "COMPANION_CHAT",
+      "slots": {},
+      "queue": "guardianstar.app.companion",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "退休后我学会养兰花，跟你说说心得。",
+    "output": {
+      "status": "candidate",
+      "intent": "COMPANION_CHAT",
+      "slots": {},
+      "queue": "guardianstar.app.companion",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "昨天梦见年轻时在镇上赶集，真热闹。",
+    "output": {
+      "status": "candidate",
+      "intent": "COMPANION_CHAT",
+      "slots": {},
+      "queue": "guardianstar.app.companion",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "外孙发来一张画，我看了好半天。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unsupported"
+    },
+    "exact": false
+  },
+  {
+    "text": "今儿风吹得窗帘飘呀，心情也松快些。",
+    "output": {
+      "status": "candidate",
+      "intent": "COMPANION_CHAT",
+      "slots": {},
+      "queue": "guardianstar.app.companion",
+      "confirmation_required": false
+    },
+    "exact": true
+  },
+  {
+    "text": "去青禾路书店，顺便替我给贺姨拨个电话。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "multiple"
+    },
+    "exact": true
+  },
+  {
+    "text": "把那句不去吃饭的话告诉他，再回家。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "multiple"
+    },
+    "exact": true
+  },
+  {
+    "text": "查下开往南站的车，等等，是哪一趟来着？",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "line"
+    },
+    "exact": true
+  },
+  {
+    "text": "帮我发个消息说晚到，发给谁我忘了。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unresolved"
+    },
+    "exact": true
+  },
+  {
+    "text": "嗯，带我去那儿，回来时给人留个话。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unresolved"
+    },
+    "exact": true
+  },
+  {
+    "text": "先找车到哪儿，再给我姐发语音叫她别等。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "multiple"
+    },
+    "exact": true
+  },
+  {
+    "text": "把目的地改一下，改成刚才说的那个吧。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unresolved"
+    },
+    "exact": true
+  },
+  {
+    "text": "给姚家那位打一下，或者发个话也行。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "multiple"
+    },
+    "exact": true
+  },
+  {
+    "text": "我想跟小邵通个话，还要她知道我不去了。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unresolved"
+    },
+    "exact": true
+  },
+  {
+    "text": "出门去菜场前先确认公交，路上顺手通知家里。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unresolved"
+    },
+    "exact": true
+  },
+  {
+    "text": "替我联系一下周家姑娘，内容我还没想好。",
+    "output": {
+      "status": "candidate",
+      "intent": "CALL_CONTACT",
+      "slots": {
+        "target_name": "周家姑娘",
+        "call_type": "audio"
+      },
+      "queue": "guardianstar.app.contacts",
+      "confirmation_required": true
+    },
+    "exact": false
+  },
+  {
+    "text": "去住院部找老伴，到了以后再看看几路车。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "score"
+    },
+    "exact": true
+  },
+  {
+    "text": "帮我叫他过来，我要把话当面说清。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "score"
+    },
+    "exact": true
+  },
+  {
+    "text": "查一下那个方向的车，再带我去那里。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "multiple"
+    },
+    "exact": true
+  },
+  {
+    "text": "到旧邮局一带看看，然后告诉小叶我找不到路。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "multiple"
+    },
+    "exact": true
+  },
+  {
+    "text": "哦，回去还是去柳园？你自己替我选吧。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "score"
+    },
+    "exact": true
+  },
+  {
+    "text": "今晚九点提醒我泡脚。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unsupported"
+    },
+    "exact": true
+  },
+  {
+    "text": "不用开回家路线，我已经到家门口了。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "cancel"
+    },
+    "exact": true
+  },
+  {
+    "text": "别替我给何姨打电话，我刚刚已经跟她说过了。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "cancel"
+    },
+    "exact": true
+  },
+  {
+    "text": "短信正文写“不要给我打电话”，发给赵婶。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "review message boundary"
+    },
+    "exact": false
+  },
+  {
+    "text": "请把手机里字号调大两号。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unsupported"
+    },
+    "exact": true
+  },
+  {
+    "text": "算算今天的日期是星期几。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unsupported"
+    },
+    "exact": true
+  },
+  {
+    "text": "你先别执行任何导航请求，取消刚才那条。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "cancel"
+    },
+    "exact": true
+  },
+  {
+    "text": "帮我打开收音机听会儿评书。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "score"
+    },
+    "exact": false
+  },
+  {
+    "text": "不要通知老邱，我没摔倒，刚才只是坐下了。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "cancel"
+    },
+    "exact": true
+  },
+  {
+    "text": "帮我查后天的天气预报。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unsupported"
+    },
+    "exact": true
+  },
+  {
+    "text": "查查存折还有多少钱。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unsupported"
+    },
+    "exact": true
+  },
+  {
+    "text": "现在先不去医院了，撤销那个去康复中心的导航。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unsupported"
+    },
+    "exact": true
+  },
+  {
+    "text": "把刚才那条语音消息删掉。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unsupported"
+    },
+    "exact": true
+  },
+  {
+    "text": "帮我从网上买两盒茶叶寄给弟弟。",
+    "output": {
+      "status": "clarify",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "score"
+    },
+    "exact": false
+  },
+  {
+    "text": "不用给卢医生发“我不复诊了”这条消息。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "cancel"
+    },
+    "exact": true
+  },
+  {
+    "text": "设个明天下午接孩子的日历提醒。",
+    "output": {
+      "status": "unsupported",
+      "intent": null,
+      "slots": {},
+      "queue": null,
+      "reason": "unsupported"
+    },
+    "exact": true
+  }
+]
