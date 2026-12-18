@@ -580,6 +580,85 @@ class GPS(threading.Thread):
 GPS_DEV = None      # 设备端全局 GPS 实例（main 中启动）
 
 
+# ---------------------------------------------------------------------------
+# 板载 TTS（MeloTTS，/root/models/melotts）：后台加载 + 队列播放
+# ---------------------------------------------------------------------------
+class TTS:
+    def __init__(self):
+        self._q = []
+        self._lock = threading.Lock()
+        self._engine = None
+        self._player = None
+        self._ready = False
+        self._last = None
+        self._worker = threading.Thread(target=self._loop, daemon=True)
+        self._worker.start()
+
+    def _loop(self):
+        try:
+            from maix import nn, audio
+            self._engine = nn.MeloTTS(model="/root/models/melotts/melotts-zh.mud", speed=0.9, language="zh")
+            self._player = audio.Player(sample_rate=44100)
+            try:
+                self._player.volume(85)
+            except Exception:
+                pass
+            self._ready = True
+        except Exception:
+            self._ready = False
+        while True:
+            if not self._ready:
+                _time.sleep(0.1)
+                continue
+            text = None
+            with self._lock:
+                if self._q:
+                    text = self._q.pop(0)
+            if not text:
+                _time.sleep(0.05)
+                continue
+            try:
+                pcm = self._engine.infer(text, output_pcm=True)
+                self._player.play(pcm)
+            except Exception:
+                pass
+
+    def say(self, text):
+        if not text or text == self._last:
+            return
+        self._last = text
+        with self._lock:
+            self._q = [text]
+
+
+TTS_DEV = None      # 设备端全局 TTS 实例（main 中启动）
+
+# 地铁线路主题色（青岛地铁）
+_METRO_COLORS = {
+    "1": 0xEAAA00, "2": 0xAF272F, "3": 0x0057B8, "4": 0x007A33,
+    "6": 0x7B3F98, "8": 0x00A0A0, "11": 0x1E5AA8, "13": 0xE6007E,
+    "蓝谷快线": 0x0080FF, "西海岸快线": 0x39C5BB,
+}
+_TRANSIT_FALLBACK = [0xEAAA00, 0x007A33, 0x0057B8, 0xAF272F, 0x7B3F98, 0x00A0A0]
+
+
+def _transit_color(line, typ):
+    """返回 (主题色, 是否地铁)"""
+    import re
+    line = line or ""
+    typ = typ or ""
+    is_metro = ("地铁" in typ) or ("地铁" in line) or ("号线" in line) or ("快线" in line)
+    if not is_metro:
+        return 0x1E8E5A, False      # 公交：绿色
+    m = re.search(r"(\d+)", line)
+    if m and m.group(1) in _METRO_COLORS:
+        return _METRO_COLORS[m.group(1)], True
+    for k, v in _METRO_COLORS.items():
+        if k in line:
+            return v, True
+    return _TRANSIT_FALLBACK[sum(ord(c) for c in line) % len(_TRANSIT_FALLBACK)], True
+
+
 # 步行导航布局参数
 NAV_STRIP_X, NAV_STRIP_Y = 40, 400
 NAV_STRIP_W, NAV_STRIP_H = 560, 66
@@ -1300,6 +1379,16 @@ class CareStarUI:
         self._touch_dragging = False
         self._touch_skip_fired = False
 
+        # 闪光灯 / 乘车页（地铁/公交）/ TTS 播报去重
+        self._light = None
+        self._flash_on = False
+        self._flash_btn = None
+        self._flash_text = None
+        self._transit_page = None
+        self._transit_texts = []
+        self._transit_key = None
+        self._spoken_key = None
+
         self._build()
 
     def _cur_step(self):
@@ -1827,6 +1916,7 @@ class CareStarUI:
                                            C_AMBER if i == 0 else C_MUTED, W - 80 - 34, 20))
 
         self._auto_nav_at = _time.time() + PLACE_AUTO_NAV_DELAY
+        self._speak("请选择您想去的地方")
 
     def _on_place_click(self, idx):
         if self.mode != "places":
@@ -1849,6 +1939,12 @@ class CareStarUI:
 
     def _clear_nav_page(self):
         self._close_nav_camera()
+        try:
+            if self._flash_on or self._light is not None:
+                self._set_flash(False)
+        except Exception:
+            pass
+        self._clear_transit_page()
         if self._nav_page is not None:
             try:
                 lv.obj.delete(self._nav_page)
@@ -1873,6 +1969,8 @@ class CareStarUI:
         self._nav_gps_text = None
         self._nav_cam_canvas = None
         self._nav_cam_buf = None
+        self._flash_btn = None
+        self._flash_text = None
         self._target_bearing = None
         self._nav_distance = None
         self._nav_cam_fail = False
@@ -1888,7 +1986,178 @@ class CareStarUI:
         self._bus_checking = False
         self._bus_demo_done = False
         self._last_progress = 0.0
+        self._spoken_key = None
         self._clear_bus_page()
+
+    # ---- 闪光灯（启用摄像头时可用，右上角按钮） ----
+    def _set_flash(self, on):
+        on = bool(on)
+        if HAS_MAIX:
+            try:
+                if self._light is None:
+                    from maix import light
+                    self._light = light.Light()
+                if on:
+                    self._light.on()
+                else:
+                    self._light.off()
+            except Exception:
+                pass
+        self._flash_on = on
+        try:
+            if self._flash_btn is not None:
+                self._flash_btn.set_style_border_color(lv.color_hex(C_AMBER if on else 0x666666), 0)
+                self._flash_btn.set_style_bg_color(lv.color_hex(0x3A2A00 if on else 0x0C0C0C), 0)
+            if self._flash_text is not None:
+                self._flash_text.set_text("闪光灯 开" if on else "闪光灯 关")
+        except Exception:
+            pass
+
+    def _on_flash_click(self, e=None):
+        self._set_flash(not self._flash_on)
+
+    # ---- TTS 播报 ----
+    @staticmethod
+    def _speak(text):
+        if TTS_DEV is not None and text:
+            try:
+                TTS_DEV.say(text)
+            except Exception:
+                pass
+
+    def _speak_step(self):
+        st = self._cur_step()
+        key = (self._step_idx, self._arrived, (st or {}).get("line"), (st or {}).get("from"))
+        if key == self._spoken_key:
+            return
+        self._spoken_key = key
+        if self._arrived:
+            self._speak("已到达目的地")
+            return
+        if st is None:
+            return
+        if st.get("kind") == "bus":
+            line = st.get("line", "公交")
+            parts = ["请乘坐%s" % line]
+            if st.get("to"):
+                parts.append("开往%s方向" % st.get("to"))
+            if st.get("from"):
+                parts.append("在%s站上车" % st.get("from"))
+            if st.get("via_num"):
+                parts.append("乘坐%s站" % st.get("via_num"))
+            if st.get("to"):
+                parts.append("到%s站下车" % st.get("to"))
+            self._speak("，".join(parts))
+        else:
+            act = st.get("action") or ""
+            if act in ("左转", "右转"):
+                msg = "请%s" % act
+            elif "掉头" in act:
+                msg = "请掉头"
+            else:
+                msg = "请直行"
+            try:
+                d = float(st.get("distance") or "")
+                msg += "，步行约%d米" % int(round(d))
+            except Exception:
+                pass
+            self._speak(msg)
+
+    # ---- 乘车页（地铁/公交）：关闭摄像头，屏幕中间显示主题色/线路/方向/目的站 ----
+    def _clear_transit_page(self):
+        if self._transit_page is not None:
+            try:
+                lv.obj.delete(self._transit_page)
+            except Exception:
+                pass
+            self._transit_page = None
+        for t in self._transit_texts:
+            try:
+                self.fonts.widgets.remove(t)
+            except Exception:
+                pass
+        self._transit_texts = []
+        self._transit_key = None
+        if self._nav_page is not None:
+            try:
+                self._nav_page.remove_flag(lv.OBJ_FLAG.HIDDEN)
+            except Exception:
+                pass
+
+    def _show_transit(self, st):
+        line = st.get("line", "公交")
+        typ = st.get("type") or ""
+        color, is_metro = _transit_color(line, typ)
+        key = (line, st.get("from"), st.get("to"), st.get("via_num"))
+        if self._transit_page is not None and self._transit_key == key:
+            return
+        # 关闭摄像头与闪光灯
+        self._clear_transit_page()
+        self._close_nav_camera()
+        try:
+            if self._flash_on or self._light is not None:
+                self._set_flash(False)
+        except Exception:
+            pass
+        if self._nav_page is not None:
+            try:
+                self._nav_page.add_flag(lv.OBJ_FLAG.HIDDEN)
+            except Exception:
+                pass
+        self._transit_key = key
+        page = lv.obj(self.scr)
+        page.set_pos(0, 0)
+        page.set_size(W, H)
+        page.set_style_bg_color(lv.color_hex(C_BLACK), 0)
+        page.set_style_bg_opa(lv.OPA.COVER, 0)
+        page.set_style_border_width(0, 0)
+        page.set_style_pad_all(0, 0)
+        self._no_scroll(page)
+        self._transit_page = page
+        f = self.fonts
+
+        def add(txt, weight, size, col, y):
+            wpx = text_px_width(txt, size)
+            t = Text(page, f, txt, weight, size, col, max(8, (W - wpx) // 2), y)
+            self._transit_texts.append(t)
+            return t
+
+        add("请乘坐地铁" if is_metro else "请乘坐公交", "regular", 30, C_WHITE, 34)
+
+        # 主题色色块 + 线路名称
+        block = lv.obj(page)
+        block.set_pos(46, 88)
+        block.set_size(548, 120)
+        block.set_style_radius(0, 0)
+        block.set_style_bg_color(lv.color_hex(color), 0)
+        block.set_style_bg_opa(lv.OPA.COVER, 0)
+        block.set_style_border_width(2, 0)
+        block.set_style_border_color(lv.color_hex(C_WHITE), 0)
+        block.set_style_border_opa(lv.OPA.COVER, 0)
+        block.set_style_pad_all(0, 0)
+        self._no_scroll(block)
+        try:
+            block.remove_flag(lv.OBJ_FLAG.CLICKABLE)
+        except Exception:
+            pass
+        lw = text_px_width(line, 50)
+        t = Text(block, f, line, "medium", 50, C_WHITE, max(6, (548 - lw) // 2), 30, bg=color)
+        self._transit_texts.append(t)
+
+        to = st.get("to") or ""
+        frm = st.get("from") or ""
+        via = st.get("via_num") or ""
+        if to:
+            add("开往 " + to, "medium", 42, C_WHITE, 234)
+        if frm:
+            add("在 %s 站 上车" % frm, "regular", 30, C_MUTED, 304)
+        if to:
+            if via:
+                add("坐 %s 站，在 %s 站 下车" % (via, to), "medium", 36, C_AMBER, 354)
+            else:
+                add("在 %s 站 下车" % to, "medium", 36, C_AMBER, 354)
+        add("长按屏幕可跳过本段", "regular", 18, 0x666666, 446)
+        self._speak_step()
 
     def _navigate_to(self, idx):
         places = self._places_list or []
@@ -2041,30 +2310,37 @@ class CareStarUI:
             pass
         self._nav_center_tick = ct
 
-        # 4) 右上角：轻触返回提示
-        hint = lv.obj(page)
-        hint.set_pos(482, 24)
-        hint.set_size(138, 36)
-        hint.set_style_radius(0, 0)
-        hint.set_style_bg_color(lv.color_hex(0x0C0C0C), 0)
-        hint.set_style_bg_opa(lv.OPA.COVER, 0)
-        hint.set_style_border_width(1, 0)
-        hint.set_style_border_color(lv.color_hex(0x666666), 0)
-        hint.set_style_border_opa(lv.OPA.COVER, 0)
-        hint.set_style_pad_all(0, 0)
-        self._no_scroll(hint)
-        try:
-            hint.remove_flag(lv.OBJ_FLAG_CLICKABLE)
-        except Exception:
-            pass
-        ht = Text(hint, f, "长按屏幕跳过", "regular", 18, C_WHITE, 0, 0, center=(69, 18))
-        self._nav_texts.append(ht)
+        # 4) 右上角：闪光灯开关按钮（启用摄像头时可用）
+        fb = lv.obj(page)
+        fb.set_pos(474, 20)
+        fb.set_size(146, 40)
+        fb.set_style_radius(0, 0)
+        fb.set_style_bg_color(lv.color_hex(0x0C0C0C), 0)
+        fb.set_style_bg_opa(lv.OPA.COVER, 0)
+        fb.set_style_border_width(2, 0)
+        fb.set_style_border_color(lv.color_hex(0x666666), 0)
+        fb.set_style_border_opa(lv.OPA.COVER, 0)
+        fb.set_style_pad_all(0, 0)
+        self._no_scroll(fb)
+        fb.add_flag(lv.OBJ_FLAG.CLICKABLE)
+        fb.add_event_cb(self._on_flash_click, lv.EVENT.CLICKED, None)
+        self._flash_btn = fb
+        ft = Text(fb, f, "闪光灯 关", "regular", 20, C_WHITE, 0, 0, center=(73, 20))
+        self._flash_text = ft
+        self._nav_texts.append(ft)
+        self._flash_on = False
+        if HAS_MAIX:
+            try:
+                self._set_flash(False)
+            except Exception:
+                pass
 
         # 重置导航进度状态
         self._press_start = None
         self._touch_down = None
         self._touch_dragging = False
         self._touch_skip_fired = False
+        self._spoken_key = None
         self._nav_steps = []
         self._step_idx = 0
         self._step_action = ""
@@ -2124,6 +2400,11 @@ class CareStarUI:
         self._arrived = False
         # 初始朝向：目标方向偏右 40°，需向右转才能与目标方向对齐
         self._heading = (tb - 40.0) % 360.0
+        self._spoken_key = None
+        try:
+            self._speak_step()
+        except Exception:
+            pass
 
     def _update_nav_progress(self):
         """根据 GPS 实时位置更新剩余距离、当前步骤与目标方向"""
@@ -2167,6 +2448,10 @@ class CareStarUI:
                         self._target_bearing = _bearing_deg(cur_lat, cur_lon, dlat, dlng)
         elif not self._arrived:
             self._target_bearing = _bearing_deg(cur_lat, cur_lon, dlat, dlng)
+        try:
+            self._speak_step()
+        except Exception:
+            pass
 
     def _skip_step(self):
         """长按屏幕：跳过当前路段（现场演示用）——直走→左右转→乘公交/地铁→…；最后一段再长按返回首页"""
@@ -2218,6 +2503,13 @@ class CareStarUI:
     def _update_nav_ui(self):
         if self._nav_page is None:
             return
+        # 地铁/公交乘车段：关闭摄像头，显示居中乘车信息页
+        st = self._cur_step()
+        if (not self._arrived) and st is not None and st.get("kind") == "bus":
+            self._show_transit(st)
+            return
+        if self._transit_page is not None:
+            self._clear_transit_page()
         heading = self._heading
         # 刻度：每 15° 一个，30° 整数倍朝上、其余朝下（上下交替），只在刻度条边界内绘制
         base = int(round(heading / 15.0)) * 15
@@ -2255,33 +2547,6 @@ class CareStarUI:
             self._nav_ticks[i].add_flag(lv.OBJ_FLAG.HIDDEN)
         for i in range(li, len(self._nav_labels)):
             self._nav_labels[i].set_visible(False)
-
-        # 公交/地铁乘车段
-        st = self._cur_step()
-        if (not self._arrived) and st is not None and st.get("kind") == "bus":
-            line = st.get("line", "公交")
-            typ = st.get("type") or ""
-            is_metro = ("地铁" in typ) or ("地铁" in line) or ("号线" in line)
-            key = "metro" if is_metro else "bus"
-            txt = "乘 " + line
-            dtxt = ""
-            if st.get("to"):
-                dtxt = "开往 %s" % st.get("to")
-                if st.get("via_num"):
-                    dtxt += " · %s 站" % st.get("via_num")
-            elif st.get("from"):
-                dtxt = "在 %s 上车" % st.get("from")
-            self._set_nav_icon(key)
-            if self._nav_dir_text.get_text() != txt:
-                self._nav_dir_text.set_text(txt)
-            if self._nav_dist_text is not None and dtxt and self._nav_dist_text.get_text() != dtxt:
-                self._nav_dist_text.set_text(dtxt)
-            try:
-                self._nav_target_line.add_flag(lv.OBJ_FLAG.HIDDEN)
-                self._nav_center_tick.set_style_bg_color(lv.color_hex(0x1DB954), 0)
-            except Exception:
-                pass
-            return
 
         if self._target_bearing is None:
             self._set_nav_icon("up")
@@ -2416,6 +2681,16 @@ class CareStarUI:
             return
         self._poll_touch()
         if self.mode == "bus":
+            lv.timer_handler()
+            return
+        # 地铁/公交乘车段：摄像头已关闭，只更新进度/乘车页
+        st = self._cur_step()
+        if (not self._arrived) and st is not None and st.get("kind") == "bus":
+            now = _time.time()
+            if now - self._last_progress > 1.0:
+                self._last_progress = now
+                self._update_nav_progress()
+            self._update_nav_ui()
             lv.timer_handler()
             return
         if self._cam is None:
@@ -2575,23 +2850,6 @@ class CareStarUI:
         now = datetime.datetime.now()
         self._bus_texts.append(Text(page, f, "%02d : %02d" % (now.hour, now.minute), "regular", 28, C_AMBER, 508, 26))
 
-        hint = lv.obj(page)
-        hint.set_pos(482, 70)
-        hint.set_size(138, 32)
-        hint.set_style_radius(0, 0)
-        hint.set_style_bg_color(lv.color_hex(0x0C0C0C), 0)
-        hint.set_style_bg_opa(lv.OPA.COVER, 0)
-        hint.set_style_border_width(1, 0)
-        hint.set_style_border_color(lv.color_hex(0x666666), 0)
-        hint.set_style_border_opa(lv.OPA.COVER, 0)
-        hint.set_style_pad_all(0, 0)
-        self._no_scroll(hint)
-        try:
-            hint.remove_flag(lv.OBJ_FLAG_CLICKABLE)
-        except Exception:
-            pass
-        self._bus_texts.append(Text(hint, f, "长按继续", "regular", 18, C_WHITE, 0, 0, center=(69, 16)))
-
         # 线路列表：线路名 | 开往方向 | 参考到站时间
         lines = stop.get("lines", [])[:5]
         for i, ln in enumerate(lines):
@@ -2627,6 +2885,7 @@ class CareStarUI:
                                         C_AMBER if soon else C_WHITE, W - 80 - 24 - wpx, 15))
 
         self._bus_texts.append(Text(page, f, "到站时间按发车间隔估算，仅供参考", "regular", 16, 0x666666, 40, 452))
+        self._speak("已到达公交站台，请在站台候车")
 
     def _on_voice_poll(self, timer=None):
         if self.mode == "home":
@@ -2662,10 +2921,12 @@ class CareStarUI:
                 self._places_list = m.get("places") or []
                 self._pending_places = self._places_list
                 self._switch_at = _time.time() + PLACE_SWITCH_DELAY
+                self._speak(m.get("text", ""))
             elif t == "reply":
                 reply = m.get("text", "")
                 self.txt_reply.set_text(wrap_text(reply, 16))
                 self.txt_reply.set_visible(True)
+                self._speak(reply)
             elif t == "bus":
                 if self.mode == "nav":
                     self._show_bus(m.get("stop") or {})
@@ -2675,6 +2936,7 @@ class CareStarUI:
                 self.txt_said.set_visible(True)
                 self.txt_prompt.set_text("长按屏幕返回")
                 self.txt_prompt.set_visible(True)
+                self._speak(m.get("text", ""))
                 try:
                     self.ring_small.remove_flag(lv.OBJ_FLAG.HIDDEN)
                 except Exception:
@@ -2726,13 +2988,17 @@ def main():
     ui = CareStarUI()
     if HAS_MAIX and ts is not None:
         ui._ts = ts
-    global GPS_DEV
+    global GPS_DEV, TTS_DEV
     if HAS_MAIX:
         try:
             GPS_DEV = GPS()
             GPS_DEV.start()
         except Exception:
             GPS_DEV = None
+        try:
+            TTS_DEV = TTS()          # 后台加载 MeloTTS（约 10 秒），就绪后播报
+        except Exception:
+            TTS_DEV = None
     preview_sec = float(os.environ.get("CARESTAR_PREVIEW_SEC", "0") or 0)
     shot_path = os.environ.get("CARESTAR_SHOT", "")
     shot_sec = float(os.environ.get("CARESTAR_SHOT_SEC", "2.5") or 2.5)
