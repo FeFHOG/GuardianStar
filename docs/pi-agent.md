@@ -268,7 +268,7 @@ aplay -l
 ~~~bash
 set -euo pipefail
 cd "$HOME/GuardianStar-src"
-git sparse-checkout add --no-cone \
+git sparse-checkout add \
   '/hardware/edge_router/v3/network.py' \
   '/hardware/edge_router/v3/prefetch.py' \
   '/hardware/edge_router/v3/requirements.txt' \
