@@ -35,3 +35,7 @@ obj/
 **/.hf-cache/
 **/.venv-*/
 /run/
+
+# CareStar local secrets
+/software/carestar/api_key.txt
+/software/carestar/amap_key.txt

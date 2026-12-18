@@ -12,6 +12,7 @@
 | 看后台效果，无需硬件或密钥 | [本地演示](#demo) · [管理站配置](docs/admin.md) |
 | 跑端侧小模型 | [V3 推理](#model) · [0.5B 权重](hardware/edge_router/v3/weights/q25) · [0.8B 权重](hardware/edge_router/v3/weights/q35) · [原始实验包](hardware/edge_router/v3/v3.zip) |
 | 部署设备与应用 | [Pi 和 CAM2](#edge) · [云服务包](deploy/GuardianStar-Cloud.zip) · [管理后台包](deploy/GuardianStar-Admin.zip) · [家属端](#android) |
+| 松果CAM 守护星首页与导航 | [software/carestar](software/carestar/README.md) · [界面设计稿](software/carestar/design/main.mxgp) |
 | 接手导航或视觉 | [分工与交接](docs/integration_handoff.md) · [协议校验代码](hardware/guardian/integration.py) · [模拟数据](hardware/guardian/integration_demo.py) |
 | 研究与复现 | [项目 ERD](docs/erd.pdf) · [架构教程](docs/edge-tutorial/tutorial.pdf) · [预印本](docs/edge-paper/article.pdf) · [实验索引](#research) |
 
