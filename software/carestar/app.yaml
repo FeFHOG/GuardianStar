@@ -1,0 +1,12 @@
+id: carestar
+name: CareStar
+name[zh]: 守护星
+version: 1.0.0
+icon: icon.png
+author: CareStar
+desc: Guardian Star home screen for the elderly
+desc[zh]: 守护星首页：天气、农历、时间、今天想去哪儿、语音助手
+exclude:
+  - __pycache__
+  - dist
+  - .gitignore

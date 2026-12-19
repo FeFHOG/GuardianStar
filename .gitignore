@@ -38,3 +38,8 @@ obj/
 
 # Local operator scripts, downloaded model copies and device test artifacts
 /outputs/
+# CareStar local secrets
+/software/carestar/api_key.txt
+/software/carestar/amap_key.txt
+/software/carestar/o5_key.txt
+/software/carestar/run/
