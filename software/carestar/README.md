@@ -5,10 +5,14 @@
 
 基于 MaixPy 4.12.6 与 maix_lvgl（LVGL 9.1）实现；新版界面按 `UI/用户界面.mxgp`（页面 3 步行导航 / 地铁or公交 / 选择目的地 / 为您查找到地点，640×480）。
 
+## 松果 CAM 单板运行
+
+只启动 CareStar 的 main.py，无需另开 board_main 或 RabbitMQ。安装 /root/models/sensevoice-maixcam2/model.mud 时使用板载 SenseVoice，按住说话、松手识别，最长录音 10 秒。没有该模型时使用在线转写。高德查询和复杂说法的模型提取需要联网。长按说“去中心医院”，转写完成后本地提取“中心医院”，通过进程内 LocalBus 派发 NAV_DESTINATION，导航订阅者异步查询高德，UI 线程接收结果。JSONL 仅用于记录，不重放。默认搜索城市为青岛，无 GPS 时原有演示模式使用青岛纺织谷作为起点。
+
 ## 功能
 
 - **首页**：实时时间、农历日期、天气（Open-Meteo，离线回退示例值）；右侧地点卡片轮播（菜市场 / 公园 / 天安门广场 / 医院，对应 `resource/` 图片，可滑动、点选、自动轮播）；左下角双环 +「今天想去哪儿？」。
-- **长按「今天想去哪儿？」3 秒**：进入语音聆听（「正在聆听」），松手后立即改为「请稍候」→ `MiniCPM-o-4.5-Realtime` 实时转写 → `MiniCPM-V-4.7-35B-A3B` 提取地点 → 高德地图地点检索 → 橙色「已为您查找到 N 个地点」→ 2 秒后地点列表 → 点选或 5 秒默认第一个进入导航。
+- **长按「今天想去哪儿？」3 秒**：进入语音聆听（「正在聆听」），松手后立即改为「请稍候」→ `MiniCPM-o-4.5-Realtime` 实时转写（有板载模型时优先使用 SenseVoice）→ 本地提取地点（复杂说法使用 MiniCPM-V）→ 本地总线 → 高德检索。唯一结果直接导航，多个结果点选后导航。
 - **长按右侧地点卡片 3 秒**：以该卡片地点名为关键词直接查高德（同样进入地点列表 / 导航）。
 - **步行 + 公共交通导航**：高德公交路线规划（`direction/transit/integrated`，无公交方案回退步行）解析为步行段与乘车段：
   - 全屏摄像头实时画面作背景；
@@ -80,11 +84,11 @@ Windows/Linux 上安装 Python 3.13、`maix-lvgl==0.1.1`、`pillow` 后可直接
 
 ## 与 ERD v2.1 对齐的接口（队友对接）
 
-`erd_protocol.py` 按《守护星项目 ERD v2.1》定义以下结构（均为普通 dict，字段名与 ERD 一致），并由 `main.py` 在对应业务节点调用 `publish()`，以 **JSON Lines** 追加写入 `/maixapp/apps/carestar/run/erd_bus.jsonl`（可用环境变量 `CARESTAR_ERD_FILE` 覆盖；写入失败回退 `/tmp/carestar_erd_bus.jsonl`），树莓派路由总线 / 云端 / 家属端可直接 tail 或读取该文件：
+`erd_protocol.py` 按《守护星项目 ERD v2.1》定义以下结构（均为普通 dict，字段名与 ERD 一致），并由 `main.py` 在对应业务节点调用 `publish()`，以 **JSON Lines** 追加写入 `/maixapp/apps/carestar/run/erd_bus.jsonl`（可用环境变量 `CARESTAR_ERD_FILE` 覆盖；写入失败回退 `/tmp/carestar_erd_bus.jsonl`），其他模块可直接 tail 或读取该文件：
 
 | 业务 | ERD 结构 | 本应用写入时机 |
 |---|---|---|
-| 语音/地点检索 | `Call_Application { trace_id, intent="NAVIGATE", slots={destination, query, raw_text}, raw_text }` | 语音转写提取地点或长按卡片查地点成功时 |
+| 语音/地点检索 | `Call_Application { trace_id, intent="NAV_DESTINATION", slots={destination}, raw_text }` | 语音提取地点或长按卡片后发起检索时 |
 | 主动避障 | `Call_Application { trace_id, intent="OBSTACLE_ALERT", slots=Emergency_Param }`，`Emergency_Param { trace_id, risk_level, category("steps"/"manhole"), distance_m(-1), zone("CENTER"), command("STOP"), tts_text, timestamp_ms }` | 检测到台阶/井盖并显示提醒时 |
 | 公交预报 | `Bus_Information { trace_id, remain_stops, remain_mins, next_interval_mins }` | 公交站台信息页显示各线路参考到站时间时 |
 | 语音播报 | `TTS_Calling_Param { trace_id, size, payload={tts_text}, tts_param={priority} }` | 每次 `_speak()` 播报时 |
@@ -96,3 +100,11 @@ Windows/Linux 上安装 Python 3.13、`maix-lvgl==0.1.1`、`pillow` 后可直接
 - ModelBest MAP：`MiniCPM-o-4.5-Realtime`（实时语音转写，WSS `/v1/realtime?mode=audio`）、`MiniCPM-V-4.7-35B-A3B`（地点提取）、`minicpm-o5-realtime`（障碍物检测，WSS `/v1/realtime?mode=video`，每秒 1 帧 + 1 秒音频）
 - 高德地图 Web 服务：地点检索 `place/text`、周边公交站 `place/around`、步行 `direction/walking`、公交 `direction/transit/integrated`、公交线路 `bus/linename`
 - 天气：Open-Meteo
+
+## Luna 演示图谱
+
+演示档案是虚构的林秀兰，包含 10 个节点和 12 条关系。使用仓库 hardware/guardian 下的 memory、storage、common 和板上的 cryptography，板端模块目录为 /root/guardianstar-merged。无需运行 board_main。独立数据目录为 /maixapp/apps/carestar/run/luna-demo-v1，不与其他档案合并。
+
+首次安装可在 CareStar 目录执行 python3 seed_demo.py，已有节点时拒绝覆盖。将 run/luna-demo-v1/enabled 改名为 disabled 即可停用，改回即可恢复。请在实际使用者接手前停用虚构档案。勿提交 run 目录或设备密钥。
+
+长按首页语音按钮说话，松开后等候。长按结果页返回首页，再说下一句。三分钟内可用“后来呢”继续同一话题。示例提问包括“今天去哪里好”“我年轻时在哪工作”“后来呢”“我老伴叫什么”“我有什么爱好”。摔倒日期固定为 2026-12-18，只有板上当地日期为 2026-12-19 才会用“昨天”作出提醒。明确说“去中心医院”仍走导航。这里使用话题规则和图谱事实生成回复，不自动写入新经历。未命中的说法仍可能进入原有在线地点提取。

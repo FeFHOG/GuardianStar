@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """与《守护星 Guardian Star 项目 ERD v2.1》对齐的消息结构。
 
-用途：给树莓派路由总线 / 云端 / 家属端队友对接做准备。
+用途：给松果 CAM 本地总线 / 云端 / 家属端队友对接做准备。
 本模块只依赖标准库；所有构造函数返回普通 dict（可直接 json.dumps）。
-publish() 把消息以 JSON Lines 追加写入本地总线文件，供树莓派侧读取。
+publish() 把消息以 JSON Lines 追加写入本地总线文件，供其他模块读取。
 """
 import json
 import os
@@ -137,7 +137,7 @@ def alert_param(trace_id, sensor_type, risk_level, confidence, metrics=None,
 
 
 # ---------------------------------------------------------------------------
-# 本地总线落盘（JSON Lines），供队友/树莓派侧读取
+# 本地总线落盘（JSON Lines），供队友/其他模块读取
 # ---------------------------------------------------------------------------
 def bus_file_path():
     return _BUS_FILE
@@ -160,3 +160,22 @@ def publish(message):
         except Exception:
             continue
     return False
+
+def navigation_call(destination, said):
+    return call_application(new_trace_id("req"), "NAV_DESTINATION",
+                            {"destination": destination}, said)
+
+
+class LocalBus:
+    """同步投递给板上订阅者。JSONL 只用于记录，启动时不重放。"""
+
+    def __init__(self):
+        self.handlers = {}
+
+    def subscribe(self, intent, handler):
+        self.handlers[intent] = handler
+
+    def publish(self, call):
+        handler = self.handlers[call["intent"]]
+        handler(call)
+        publish(call)

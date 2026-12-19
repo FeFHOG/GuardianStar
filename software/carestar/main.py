@@ -50,10 +50,47 @@ except Exception:
 
 import maix_lvgl as lv
 
-try:
-    import erd_protocol as erd      # 与 ERD v2.1 对齐的消息结构（见 erd_protocol.py）
-except Exception:
-    erd = None
+if __package__:
+    from . import erd_protocol as erd
+    from .companion import companion
+else:
+    import erd_protocol as erd
+    from companion import companion
+
+
+LOCAL_ASR = "/root/models/sensevoice-maixcam2/model.mud"
+
+
+def navigation_places(keyword):
+    places = [p for p in amap_search(keyword, PLACE_COUNT) if has_coordinates(p)]
+    if keyword.endswith("医院") and len(keyword) > 2:
+        # 保留同名院区，排除无关医院与楼宇、科室。
+        matches = [p for p in places if p["name"].replace("（", "(").split("(")[0].strip().endswith(keyword)]
+        if matches:
+            return matches
+        if len(places) == 1:
+            return []
+    return places
+
+
+def has_coordinates(place):
+    try:
+        lon, lat = map(float, place["location"].split(","))
+        return -180 <= lon <= 180 and -90 <= lat <= 90
+    except (KeyError, AttributeError, TypeError, ValueError):
+        return False
+
+
+def destination_from_voice(key, said):
+    text = said.strip(" ，。！？!?.")
+    for prefix in ("请带我去", "带我去", "我要去", "我想去", "导航到", "导航去", "去"):
+        if text.startswith(prefix):
+            return text[len(prefix):].strip()
+    try:
+        return extract_place(key, said)
+    except Exception:
+        return ""
+
 
 HAS_FREETYPE = hasattr(lv, "freetype_font_create")
 if not HAS_FREETYPE:
@@ -125,7 +162,6 @@ def _load_amap_keys():
 AMAP_KEY, AMAP_SEC = _load_amap_keys()
 PLACE_COUNT = 5          # 地点列表最多展示数量
 PLACE_SWITCH_DELAY = 2.0  # 出现橙色回复后等待 2 秒切到地点列表页
-PLACE_AUTO_NAV_DELAY = 5.0  # 地点页无操作 5 秒后默认选第一个导航
 BUSY_FILE = "/maixapp/modelbest/run/busy"
 
 WMO_TEXT = {
@@ -180,7 +216,7 @@ def o5_api_key():
 
 
 def _erd_publish(msg):
-    """把 ERD 对齐消息写入本地总线文件（给树莓派/云端队友读取）；失败静默"""
+    """把 ERD 对齐消息写入本地总线文件（给其他模块读取）；失败静默"""
     if erd is None or not msg:
         return
     try:
@@ -702,9 +738,10 @@ class TTS:
                 pass
 
     def say(self, text):
-        if not text or text == self._last:
+        if not text or (text == self._last and _time.monotonic() - self._last_at < 3):
             return
         self._last = text
+        self._last_at = _time.monotonic()
         with self._lock:
             self._q = [text]
 
@@ -949,7 +986,7 @@ class VoiceSession(threading.Thread):
 
     def run(self):
         key = api_key()
-        if not key:
+        if not key and not (HAS_MAIX and os.path.isfile(LOCAL_ASR)):
             self.post({"type": "error", "text": "未配置 API Key"})
             return
         if not HAS_MAIX:
@@ -978,42 +1015,33 @@ class VoiceSession(threading.Thread):
         self.post({"type": "text", "text": said})
         self._find_and_post(key, said)
 
-    # ---- AI 提取地点 -> 高德检索 -> 通知 UI ----
     def _find_and_post(self, key, said):
-        keyword = ""
-        try:
-            keyword = extract_place(key, said)
-        except Exception:
-            keyword = ""
-        places = []
-        for kw in ([keyword] if keyword else []) + [said]:
-            if not kw:
-                continue
-            try:
-                places = amap_search(kw, PLACE_COUNT)
-            except Exception:
-                places = []
-            if places:
-                break
         if self.stop_flag.is_set():
             return
-        if places:
-            if erd is not None:
-                try:
-                    _erd_publish(erd.call_application(
-                        erd.new_trace_id("req"), "NAVIGATE",
-                        {"destination": kw, "query": said, "raw_text": said}, said))
-                except Exception:
-                    pass
-            self.post({"type": "places", "text": "已为您查找到%d个地点" % len(places), "places": places})
-        else:
-            self.post({"type": "reply", "text": "未查找到相关地点，请换个说法再试试"})
+        try:
+            reply = companion.answer(said)
+        except Exception as exc:
+            print("Companion unavailable:", type(exc).__name__, flush=True)
+            reply = None if said.startswith(("去", "导航到", "带我去")) else "暂时读不到记忆，请稍后再试。"
+        if reply:
+            if not self.stop_flag.is_set():
+                self.post({"type": "reply", "text": reply, "private": True})
+            return
+        destination = destination_from_voice(key, said)
+        if self.stop_flag.is_set():
+            return
+        if not destination:
+            self.post({"type": "reply", "text": "请说出您想去的地点"})
+            return
+        self.post({"type": "call", "call": erd.navigation_call(destination, said)})
 
     # ---- 板端真实录音 + 实时转写 ----
     def _run_device(self, key):
         import numpy as np
         from maix import audio
-        from websockets.sync.client import connect
+        local = os.path.isfile(LOCAL_ASR)
+        if not local:
+            from websockets.sync.client import connect
 
         recorder = None
         ws = None
@@ -1040,6 +1068,40 @@ class VoiceSession(threading.Thread):
             if test_pcm is None:
                 recorder = audio.Recorder(sample_rate=16000, format=audio.Format.FMT_S16_LE,
                                           channel=1, block=False)
+            if local:
+                buf = bytearray()
+                deadline = _time.monotonic() + 10
+                if test_pcm is not None:
+                    buf.extend(test_pcm)
+                else:
+                    while not self.stop_flag.is_set() and _time.monotonic() < deadline:
+                        pcm = recorder.record()
+                        if pcm:
+                            buf.extend(bytes(pcm))
+                        if self.release_flag.is_set():
+                            break
+                        _time.sleep(0.01)
+                    recorder.finish()
+                    recorder = None
+                if self.stop_flag.is_set():
+                    return
+                self.post({"type": "processing"})
+                said = ""
+                if len(buf) >= 6400:
+                    from maix import sensevoice
+                    client = sensevoice.Sensevoice(model=LOCAL_ASR, stream=False)
+                    client.start()
+                    try:
+                        if client.is_ready(block=True) is not False:
+                            said = client.refer(audio_data=bytes(buf)).strip()
+                    finally:
+                        client.stop()
+                if not said:
+                    self.post({"type": "error", "text": "没有听清，请再说一次"})
+                    return
+                self.post({"type": "text", "text": said})
+                self._find_and_post(key, said)
+                return
             header_name = "additional_headers"
             try:
                 import websockets
@@ -1213,7 +1275,7 @@ class VoiceSession(threading.Thread):
                 return
             self.post({"type": "text", "text": said})
 
-            # 4) AI 提取地点 -> 高德地图地点检索 -> 候选地点列表
+            # 4) 提取目的地，由主线程经本地总线发起导航
             self._find_and_post(key, said)
         finally:
             try:
@@ -1588,11 +1650,14 @@ class CareStarUI:
         self.mode = "home"       # home / listening / result / places / nav
         self._voice = None
         self._voice_q = []
+        self._session_id = None
+        self._nav_trace = None
+        self._bus = erd.LocalBus()
+        self._bus.subscribe("NAV_DESTINATION", self._on_destination)
         self._voice_lock = threading.Lock()
         self._pulse_t = 0.0
         self._pending_places = None
         self._switch_at = None
-        self._auto_nav_at = None
         self._places_page = None
         self._places_texts = []
         self._nav_page = None
@@ -2006,10 +2071,6 @@ class CareStarUI:
             self._pending_places = None
             if places:
                 self._show_places(places)
-        # 地点列表页：无操作超时 -> 默认选第一个地点并导航
-        if self.mode == "places" and self._auto_nav_at is not None and now >= self._auto_nav_at:
-            self._auto_nav_at = None
-            self._navigate_to(0)
 
     # ---- 长按/松手（首页按钮、屏幕统一） ----
     def _post_voice(self, msg):
@@ -2052,7 +2113,6 @@ class CareStarUI:
         self._pending_places = None
         self._places_list = []
         self._switch_at = None
-        self._auto_nav_at = None
         for w in self.home_widgets:
             try:
                 w.add_flag(lv.OBJ_FLAG.HIDDEN)
@@ -2074,7 +2134,10 @@ class CareStarUI:
                 self._voice.stop_flag.set()
             except Exception:
                 pass
-        self._voice = VoiceSession(self._post_voice)
+        session_id = uuid.uuid4().hex
+        self._session_id = session_id
+        session = VoiceSession(lambda msg: self._post_voice(dict(msg, session=session_id)))
+        self._voice = session
         self._voice.start()
 
     # ---- 长按右侧地点卡片 3 秒：以该地点名为关键词用高德查找 ----
@@ -2086,7 +2149,6 @@ class CareStarUI:
         self._pending_places = None
         self._places_list = []
         self._switch_at = None
-        self._auto_nav_at = None
         for w in self.home_widgets:
             try:
                 w.add_flag(lv.OBJ_FLAG.HIDDEN)
@@ -2103,30 +2165,30 @@ class CareStarUI:
         self.tap_layer.add_flag(lv.OBJ_FLAG.HIDDEN)
         with self._voice_lock:
             self._voice_q.clear()
-        threading.Thread(target=self._auto_search_worker, args=(keyword,), daemon=True).start()
+        self._bus.publish(erd.navigation_call(keyword, keyword))
 
-    def _auto_search_worker(self, keyword):
-        places = []
+    def _on_destination(self, call):
+        keyword = call["slots"]["destination"]
+        self._nav_trace = call["trace_id"]
+        threading.Thread(target=self._auto_search_worker,
+                         args=(keyword, self._nav_trace), daemon=True).start()
+
+    def _auto_search_worker(self, keyword, trace):
         try:
-            places = amap_search(keyword, PLACE_COUNT)
+            places = navigation_places(keyword)
         except Exception:
-            places = []
-        if self.mode != "searching":
+            self._post_voice({"type": "error", "trace": trace, "text": "地点查询失败，请稍后再试"})
             return
         if places:
-            if erd is not None:
-                try:
-                    _erd_publish(erd.call_application(
-                        erd.new_trace_id("req"), "NAVIGATE",
-                        {"destination": keyword, "query": keyword, "raw_text": keyword}, keyword))
-                except Exception:
-                    pass
-            self._post_voice({"type": "places", "text": "已为您查找到%d个地点" % len(places), "places": places})
+            self._post_voice({"type": "places", "trace": trace, "places": places,
+                              "text": "已为您查找到%d个地点" % len(places)})
         else:
-            self._post_voice({"type": "error", "text": "未查找到相关地点，请稍后再试"})
+            self._post_voice({"type": "error", "trace": trace, "text": "未查找到相关地点，请换个说法再试试"})
 
     # ---- 返回首页，清理所有中间页面 ----
     def _go_home(self):
+        self._session_id = None
+        self._nav_trace = None
         if self._voice is not None:
             try:
                 self._voice.stop_flag.set()
@@ -2140,7 +2202,6 @@ class CareStarUI:
         self.last_user = _time.time()
         self._pending_places = None
         self._switch_at = None
-        self._auto_nav_at = None
         self._press_start = None
         self._card_press = None
         self._screen_latched = False
@@ -2203,7 +2264,7 @@ class CareStarUI:
 
         f = self.fonts
         self._places_texts.append(Text(page, f, "请选择您想去的地方", "medium", 26, C_AMBER, 40, 26))
-        self._places_texts.append(Text(page, f, "无操作 %d 秒后将自动导航到第一个地点" % int(PLACE_AUTO_NAV_DELAY),
+        self._places_texts.append(Text(page, f, "请核对地址，点击地点开始导航",
                                        "regular", 18, C_MUTED, 40, 62))
 
         n = min(len(places), PLACE_COUNT)
@@ -2235,13 +2296,11 @@ class CareStarUI:
             self._places_texts.append(Text(row, f, str(i + 1), "regular", 22,
                                            C_AMBER if i == 0 else C_MUTED, W - 80 - 34, 20))
 
-        self._auto_nav_at = _time.time() + PLACE_AUTO_NAV_DELAY
         self._speak("请选择您想去的地方")
 
     def _on_place_click(self, idx):
         if self.mode != "places":
             return
-        self._auto_nav_at = None
         self._navigate_to(idx)
 
     # ---- 步行导航页 ----
@@ -2386,13 +2445,13 @@ class CareStarUI:
 
     # ---- TTS 播报 ----
     @staticmethod
-    def _speak(text):
+    def _speak(text, private=False):
         if TTS_DEV is not None and text:
             try:
                 TTS_DEV.say(text)
             except Exception:
                 pass
-        if text and erd is not None:
+        if text and not private and erd is not None:
             try:
                 _erd_publish(erd.tts_calling_param({"tts_text": text}, {"priority": 3}))
             except Exception:
@@ -3335,7 +3394,7 @@ class CareStarUI:
                                         C_AMBER if soon else C_WHITE, W - 80 - 24 - wpx, 15))
 
         self._bus_texts.append(Text(page, f, "到站时间按发车间隔估算，仅供参考", "regular", 16, 0x666666, 40, 452))
-        # 按 ERD Bus_Information 上报各线路参考到站信息（供树莓派/云端队友读取）
+        # 按 ERD Bus_Information 上报各线路参考到站信息（供其他模块读取）
         if erd is not None:
             try:
                 for ln in lines:
@@ -3356,8 +3415,14 @@ class CareStarUI:
                 msgs = list(self._voice_q)
                 self._voice_q.clear()
         for m in msgs:
+            if "session" in m and m["session"] != self._session_id:
+                continue
+            if "trace" in m and m["trace"] != self._nav_trace:
+                continue
             t = m.get("type")
-            if t == "text":
+            if t == "call":
+                self._bus.publish(m["call"])
+            elif t == "text":
                 self.mode = "result"
                 said = m.get("text", "")
                 self.txt_said.set_text(wrap_text(said, 13))
@@ -3373,6 +3438,10 @@ class CareStarUI:
                 if self.mode == "listening":
                     self.txt_prompt.set_text("请稍候")
             elif t == "places":
+                if len(m["places"]) == 1:
+                    self._places_list = m["places"]
+                    self._navigate_to(0)
+                    continue
                 # 橙色回复「已为您查找到N个地点」：隐藏下方图标与“长按屏幕返回”，2 秒后切到地点列表页
                 self.mode = "result"
                 self.txt_reply.set_text(m.get("text", ""))
@@ -3388,9 +3457,10 @@ class CareStarUI:
                 self._speak(m.get("text", ""))
             elif t == "reply":
                 reply = m.get("text", "")
+                self.ring_small.add_flag(lv.OBJ_FLAG.HIDDEN)
                 self.txt_reply.set_text(wrap_text(reply, 16))
                 self.txt_reply.set_visible(True)
-                self._speak(reply)
+                self._speak(reply, private=m.get("private", False))
             elif t == "bus":
                 if self.mode == "nav":
                     self._show_bus(m.get("stop") or {})
