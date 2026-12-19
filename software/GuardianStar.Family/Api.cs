@@ -41,12 +41,19 @@ internal sealed class Api(Connection connection)
         if (qr is null || !qr.StartsWith(prefix, StringComparison.Ordinal) || qr.Length != 52
             || !qr[4..].All(char.IsAsciiHexDigit))
             throw new InvalidOperationException("请使用守护星家属绑定二维码。");
-        using var response = await Http.PostAsJsonAsync(server + "/v1/pair", new { code = qr[4..] });
+        using var body = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { code = qr[4..] }));
+        body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        using var response = await Http.PostAsync(server + "/v1/pair", body);
         if (response.StatusCode == HttpStatusCode.Unauthorized)
             throw new InvalidOperationException("绑定码已使用或过期，请申请新码。");
         response.EnsureSuccessStatusCode();
         var result = await response.Content.ReadFromJsonAsync<JsonElement>();
-        return new Connection(server, result.GetProperty("device").GetString()!, result.GetProperty("token").GetString()!);
+        if (result.ValueKind != JsonValueKind.Object ||
+            !result.TryGetProperty("device", out var id) || id.ValueKind != JsonValueKind.String ||
+            !result.TryGetProperty("token", out var token) || token.ValueKind != JsonValueKind.String ||
+            string.IsNullOrWhiteSpace(id.GetString()) || string.IsNullOrWhiteSpace(token.GetString()))
+            throw new InvalidOperationException("绑定服务返回的信息不完整，请重新申请绑定码。");
+        return new Connection(server, id.GetString()!, token.GetString()!);
     }
 
     public async Task<T> Get<T>(string path, CancellationToken token = default) =>

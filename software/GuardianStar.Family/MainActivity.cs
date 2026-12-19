@@ -15,8 +15,8 @@ using GuardianStar.Contracts;
 
 namespace GuardianStar.Family;
 
-[Activity(Label = "守护星", MainLauncher = true, Exported = true)]
-public sealed class MainActivity : Activity
+[Activity(Theme = "@android:style/Theme.Material.Light.NoActionBar", Label = "守护星", MainLauncher = true, Exported = true)]
+public sealed partial class MainActivity : Activity
 {
     private LinearLayout panel = null!;
     private TextView status = null!;
@@ -26,30 +26,8 @@ public sealed class MainActivity : Activity
     protected override void OnCreate(Bundle? bundle)
     {
         base.OnCreate(bundle);
-        panel = new(this) { Orientation = Android.Widget.Orientation.Vertical };
-        panel.SetPadding(24, 24, 24, 32);
-        var scroll = new ScrollView(this);
-        scroll.AddView(panel);
-        SetContentView(scroll);
-        panel.AddView(new TextView(this) { Text = "守护星", TextSize = 30 });
-        status = new(this) { Text = "连接家属服务后查看长辈状态", TextSize = 16 };
-        panel.AddView(status);
-        var pair = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Horizontal };
-        var scan = new Button(this) { Text = "扫码绑定" };
-        var album = new Button(this) { Text = "从相册识别" };
-        scan.Click += (_, _) => Scan();
-        album.Click += (_, _) => StartActivityForResult(new Intent(Intent.ActionGetContent).SetType("image/*").AddCategory(Intent.CategoryOpenable), 52);
-        pair.AddView(scan, new LinearLayout.LayoutParams(0, -2, 1));
-        pair.AddView(album, new LinearLayout.LayoutParams(0, -2, 1));
-        panel.AddView(pair);
-        Button(panel, "连接设置", Settings);
-        Button(panel, "设备状态与安全告警", () => Perform(ShowDashboard));
-        Button(panel, "历史轨迹", TrackPicker);
-        Button(panel, "亲情配置和最后一段路", () => Perform(Profile));
-        Button(panel, "回忆录与关怀记录", () => Perform(Memories));
-        Button(panel, "老人手机预案", PhoneFallback);
-        body = new(this) { Orientation = Android.Widget.Orientation.Vertical };
-        panel.AddView(body);
+        Shell();
+        Page("家庭守护", 0, "正在加载设备状态…");
         if (Intent?.GetStringExtra("event_id") is { } item)
             Perform(() => Detail(item));
         else if (Connection.Load(this).Token.Length > 0)
@@ -57,7 +35,7 @@ public sealed class MainActivity : Activity
             StartForegroundService(new Intent(this, typeof(AlertService)));
             Perform(ShowDashboard);
         }
-        else status.Text = "请扫码绑定，或从相册选择守护星绑定码。";
+        else Welcome();
     }
 
     private void Perform(Func<Task> run) => _ = Guard(run);
@@ -67,37 +45,63 @@ public sealed class MainActivity : Activity
         try { await run(); }
         catch (Exception error)
         {
-            RunOnUiThread(() => status.Text = error is InvalidOperationException ? error.Message : "操作未完成，请检查网络、配置或系统权限。");
+            RunOnUiThread(() => status.Text = Explain(error));
         }
+    }
+
+    private static string Explain(Exception error)
+    {
+        for (Exception? e = error; e != null; e = e.InnerException)
+        {
+            if (e is System.Security.Authentication.AuthenticationException ||
+                e.GetType().Name.Contains("SSLHandshake", StringComparison.OrdinalIgnoreCase) ||
+                e is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError })
+                return "安全连接验证失败。请检查手机日期和时间，或切换网络重试。";
+        }
+        return error switch
+        {
+            HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized } => "连接凭据无效，请到连接设置重新绑定。",
+            HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests } => "请求太频繁，请稍等一分钟再试。",
+            HttpRequestException { StatusCode: { } code } => $"服务器返回 HTTP {(int)code}，请稍后重试。",
+            HttpRequestException => "暂时连不上守护星服务，请切换网络后重试。",
+            System.OperationCanceledException => "连接超时，请检查网络后重试。",
+            JsonException => "未能读取服务器返回的数据，请稍后重试。",
+            Java.Lang.SecurityException => "当前操作缺少系统权限，请在应用设置中检查授权。",
+            InvalidOperationException => error.Message,
+            _ => $"操作未完成（{error.GetType().Name}），请稍后再试。"
+        };
     }
 
     private void Button(LinearLayout host, string text, Action action)
     {
-        var button = new Button(this) { Text = text };
-        button.Click += (_, _) => action();
-        host.AddView(button);
+        ActionButton(host, text, action, text.StartsWith("保存") || text.StartsWith("确认") || text == "打开拨号器");
     }
 
     private void Text(string value)
     {
-        var text = new TextView(this) { Text = value, TextSize = 16 };
-        text.SetPadding(0, 12, 0, 12);
-        body.AddView(text);
+        if (string.IsNullOrWhiteSpace(value)) return;
+        body.AddView(Label(value, 15, Muted), Layout(14));
     }
 
     private EditText Input(string label, string value, bool password = false)
     {
         Text(label);
-        var edit = new EditText(this) { Text = value };
+        var edit = new EditText(this) { Text = value, TextSize = 16, Background = Fill(Paper, 12) };
         edit.SetSingleLine(true);
+        edit.SetTextColor(C(Ink));
+        edit.SetPadding(Dp(14), Dp(12), Dp(14), Dp(12));
         if (password) edit.InputType = InputTypes.ClassText | InputTypes.TextVariationPassword;
-        body.AddView(edit);
+        body.AddView(edit, Layout(6));
         return edit;
     }
 
     private void Settings()
     {
-        body.RemoveAllViews();
+        Page("连接设置", 3, "扫码绑定会自动填写服务地址与设备信息。");
+        var pairing = Card();
+        pairing.AddView(Label("连接守护星", 18, Ink, true));
+        PairButtons(pairing);
+        body.AddView(Label("手动设置", 18, Ink, true), Layout(22));
         var current = Connection.Load(this);
         var host = Input("服务 HTTPS 地址", current.Server);
         var device = Input("设备编号", current.Device);
@@ -149,11 +153,16 @@ public sealed class MainActivity : Activity
             status.Text = "正在识别绑定码…";
             var qr = requestCode == 51 ? data.GetStringExtra("pair") :
                 await Task.Run(() => PairQr.Image(ContentResolver!, data.Data!));
+            status.Text = "正在验证绑定码…";
             var connection = await Api.Pair(qr);
             var current = Connection.Load(this);
             var phone = current.Server == connection.Server && current.Device == connection.Device
                 ? Connection.Load(this, true).Token : "";
-            await SaveConnection(connection, phone, true);
+            try { await SaveConnection(connection, phone, true); }
+            catch (Exception ex) when (Connection.Load(this).Token == connection.Token)
+            {
+                status.Text = "已绑定，无需重扫。" + Explain(ex);
+            }
         });
     }
 
@@ -177,13 +186,7 @@ public sealed class MainActivity : Activity
     {
         var state = await Family.Get<DeviceStatus>("status");
         var events = await History("");
-        body.RemoveAllViews();
-        Text(state.Online ? "设备在线" : "设备离线");
-        if (state.HeartRate is { } heart)
-            Text($"最近一次心率广播为 {Get(heart.Event.Data, "bpm")} bpm");
-        foreach (var item in events.Where(x => x.Event.Kind is "alert" or "contact_call" or "contact_message").Reverse().Take(50))
-            Button(body, $"{AlertText.Title(item.Event)} · {LocalTime(item.Event.TimestampMs)}",
-                () => Perform(() => Detail(item.Event.EventId)));
+        Dashboard(state, events);
     }
 
     private static string LocalTime(long value) => DateTimeOffset.FromUnixTimeMilliseconds(value).ToLocalTime().ToString("MM-dd HH:mm:ss");
@@ -191,7 +194,7 @@ public sealed class MainActivity : Activity
     private async Task Detail(string id)
     {
         var item = await Family.Get<TimelineItem>($"events/{Uri.EscapeDataString(id)}");
-        body.RemoveAllViews();
+        Page("事件详情", 0, "点击底部守护返回设备状态");
         Text($"{AlertText.Title(item.Event)} · {LocalTime(item.Event.TimestampMs)}");
         if (item.Event.Kind == "alert")
         {
@@ -263,7 +266,7 @@ public sealed class MainActivity : Activity
 
     private void TrackPicker()
     {
-        body.RemoveAllViews();
+        Page("历史轨迹", 1, "按日期查看设备上报的位置");
         var date = Input("日期（年-月-日）", DateTime.Today.ToString("yyyy-MM-dd"));
         Button(body, "读取轨迹", () => Perform(async () =>
         {
@@ -277,7 +280,7 @@ public sealed class MainActivity : Activity
             else
             {
                 var track = new TrackView(this, points);
-                body.AddView(track, new LinearLayout.LayoutParams(-1, 300));
+                body.AddView(track, new LinearLayout.LayoutParams(-1, Dp(220)));
                 var last = events.Last(x => x.Event.Kind == "track");
                 Button(body, "用地图打开最后定位", () => Open(Intent.ActionView,
                     $"geo:{Get(last.Event.Data, "lat")},{Get(last.Event.Data, "lon")}"));
@@ -291,7 +294,7 @@ public sealed class MainActivity : Activity
     {
         var original = await Family.Get<ProfileUpdate>("profile");
         var content = JsonNode.Parse(original.Profile.GetRawText())!.AsObject();
-        body.RemoveAllViews();
+        Page("亲情配置", 3, "联系方式、家与回程指引");
         var home = Input("常用回家地址", Get(original.Profile, "home_address"));
         var callback = Input("长辈回拨号码", Get(original.Profile, "elder_phone"));
         var firstContact = content["contacts"] is JsonArray { Count: > 0 } contactsList ? contactsList[0] : null;
@@ -366,7 +369,7 @@ public sealed class MainActivity : Activity
     private async Task Memories()
     {
         var events = await History("");
-        body.RemoveAllViews();
+        Page("关怀记录", 2, "查找过往回忆与关怀提醒");
         var filter = Input("按年代或人物搜索", "");
         Button(body, "筛选回忆", () =>
         {
@@ -388,12 +391,15 @@ public sealed class MainActivity : Activity
 
     private void PhoneFallback()
     {
-        body.RemoveAllViews();
+        Page("老人手机预案", 3, "备用求助与语音服务");
         Text("设备无法使用时，可用手机发送 SOS 或测试语音转写。");
         Button(body, "允许预案读取手机位置", () => RequestPermissions(
             [Android.Manifest.Permission.AccessFineLocation, Android.Manifest.Permission.AccessCoarseLocation], 12));
         var sos = new Button(this) { Text = "长按 2 秒发送手机 SOS" };
-        body.AddView(sos);
+        sos.Background = Fill("#B5342D");
+        sos.SetTextColor(C(Paper));
+        sos.SetMinHeight(Dp(58));
+        body.AddView(sos, Layout(14));
         var held = new Handler(Looper.MainLooper!);
         var submit = new Java.Lang.Runnable(() => Perform(PhoneSos));
         sos.Touch += (_, args) =>
