@@ -9,8 +9,13 @@
   <image x="34" y="46" width="64" height="64" xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABYElEQVR4nO2YQUrDQBhGPz9+IYEIyVEKLuzS3sSAB6jpZYS4q656llTwHqXLooVKsxCFpml1kswn8xazyfDPe0NWAwQCgcC/xPZLMS3KpxKi9vl9vqspH0th+927VoP9tBdrsEP2Mg3WbC/QYG32XjfYafaeNtg59t412Pn2HjXYb+29aLC/2Q/cYC7sB2swd/YDNDi377WhI/ueGjq177yhB/sOG3qz76ShZ/suGvK7/GuoXkMxLXaDMn+eR1HU9os0U71Vk9vJ6cFxEi9eFvFV3LRh9jCrltX+2G37tM12kyVZm6NbDKvV6siNjq5Hbg+ks0n1PaVpenxXmtQbzMOA7bf1xM1+BQwEIQ4hDiEOIQ4hDiEOIQ4hDiEOIQ4hDiEOIQ4hDiEOIQ4hDiEOIQ4hDiEOIQ4hDvs76kMkIEuywx8u69X1S+2F43mG8c04ssYH8eXrcr1eOz40EAhAl0+aL9082xNm8AAAAABJRU5ErkJggg=="/>
   <text x="110" y="69.7" fill="#FFFFFF" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="36" font-weight="500" text-anchor="start">直行</text>
   <text x="112" y="113.6" fill="#9CA3AF" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="20" font-weight="400" text-anchor="start">距离约 1.2 公里 · 前方左转</text>
-  <rect x="474" y="20" width="146" height="40" fill="#0C0C0C" stroke="#666666" stroke-width="2"/>
-  <text x="547" y="47.2" fill="#FFFFFF" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="20" font-weight="400" text-anchor="middle">闪光灯 关</text>
+  <rect x="544" y="20" width="70" height="70" fill="#0088FF" stroke="#FFFFFF" stroke-width="2"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="3"><circle cx="577" cy="50" r="10"/></g>
+  <rect x="572" y="61" width="10" height="5" fill="#FFFFFF"/>
+  <rect x="573" y="67" width="8" height="3" fill="#FFFFFF"/>
+  <polygon points="579,43 573,53 577,53 575,60 583,50 579,50" fill="#FFFFFF"/>
+  <rect x="402" y="20" width="136" height="70" fill="#D32F2F" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="470" y="65.8" fill="#FFFFFF" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="30" font-weight="500" text-anchor="middle">小心台阶</text>
   <rect x="40" y="400" width="560" height="66" fill="#FFFFFF"/>
   <rect x="71" y="413" width="3" height="20" fill="#111111"/>
   <rect x="131" y="433" width="2" height="12" fill="#111111"/>
@@ -27,5 +32,5 @@
   <text x="432.0" y="455.8" fill="#111111" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="18" font-weight="400" text-anchor="middle">240</text>
   <text x="552.0" y="455.8" fill="#111111" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="18" font-weight="400" text-anchor="middle">西</text>
   <rect x="334" y="408" width="4" height="50" fill="#FFD400"/>
-  <rect x="318" y="402" width="4" height="34" fill="#1DB954"/>
+  <rect x="315" y="400" width="9" height="66" fill="#1DB954"/>
 </svg>

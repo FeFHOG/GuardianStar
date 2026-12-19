@@ -39,3 +39,5 @@ obj/
 # CareStar local secrets
 /software/carestar/api_key.txt
 /software/carestar/amap_key.txt
+/software/carestar/o5_key.txt
+/software/carestar/run/

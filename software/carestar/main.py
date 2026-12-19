@@ -50,6 +50,11 @@ except Exception:
 
 import maix_lvgl as lv
 
+try:
+    import erd_protocol as erd      # 与 ERD v2.1 对齐的消息结构（见 erd_protocol.py）
+except Exception:
+    erd = None
+
 HAS_FREETYPE = hasattr(lv, "freetype_font_create")
 if not HAS_FREETYPE:
     # 桌面预览用 Pillow 把文字渲染成位图（板端自带 FreeType，不需要 Pillow）
@@ -89,6 +94,12 @@ API_BASE = "https://api.modelbest.cn"
 MODEL_V = "MiniCPM-V-4.7-35B-A3B"
 MODEL_REALTIME = "MiniCPM-o-4.5-Realtime"
 REALTIME_URL = "wss://api.modelbest.cn/v1/realtime?mode=audio&model=" + MODEL_REALTIME
+# 障碍物检测：MiniCPM-o 5 实时全模态（video 模式，每秒 1 帧画面 + 1 秒音频）
+MODEL_O5 = "minicpm-o5-realtime"
+O5_REALTIME_URL = "wss://api.modelbest.cn/v1/realtime?model=" + MODEL_O5 + "&mode=video"
+OBSTACLE_PROMPT = ("你是老人出行助手的路面障碍物检测器。观察画面中老人正前方的路面，只判断是否存在："
+                   "台阶（楼梯、台阶、马路牙子）或井盖（圆形或方形的下水道井盖）。"
+                   "每帧只输出一个词：台阶、井盖、或无。不要解释，不要输出标点或其他内容。")
 ASR_PROMPT = "你是一个语音转写助手：只把用户说的话逐字转写成中文文本，不要回答、不要解释、不要加引号、不要加标点以外的内容。"
 CHAT_PROMPT = "你是“守护星”，一位陪伴老人的温暖助手。请直接、简短、亲切地用中文口语回答，不要加任何括号、表情或语气说明，不超过40个字。"
 PLACE_PROMPT = ("你是地点提取助手。用户说了一句话，请提取其中想去的地点名称（如：公园、医院、天安门广场、菜市场、海边）。"
@@ -149,6 +160,33 @@ def api_key():
         except Exception:
             pass
     return ""
+
+
+def o5_api_key():
+    """MiniCPM-o 5 专用 Key：环境变量 O5_API_KEY / o5_key.txt / api_key.txt"""
+    k = os.environ.get("O5_API_KEY", "").strip()
+    if k:
+        return k
+    for p in (os.path.join(HERE, "o5_key.txt"), "/root/carestar_o5_key.txt",
+              os.path.join(HERE, "api_key.txt")):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                v = f.read().strip()
+            if v:
+                return v
+        except Exception:
+            pass
+    return ""
+
+
+def _erd_publish(msg):
+    """把 ERD 对齐消息写入本地总线文件（给树莓派/云端队友读取）；失败静默"""
+    if erd is None or not msg:
+        return
+    try:
+        erd.publish(msg)
+    except Exception:
+        pass
 
 
 def wrap_text(text, max_chars):
@@ -673,6 +711,149 @@ class TTS:
 
 TTS_DEV = None      # 设备端全局 TTS 实例（main 中启动）
 
+
+# ---------------------------------------------------------------------------
+# 障碍物检测：MiniCPM-o 5 实时全模态（video 模式）
+# 每秒发送 1 帧摄像头画面（JPEG）+ 1 秒静音音频，让模型只回答 台阶/井盖/无
+# ---------------------------------------------------------------------------
+class ObstacleDetector(threading.Thread):
+    def __init__(self, get_frame, post):
+        super().__init__(daemon=True)
+        self.get_frame = get_frame      # 返回 (jpeg_bytes, timestamp) 或 (None, 0)
+        self.post = post                # 线程安全投递到 UI 队列
+        self.stop_flag = threading.Event()
+        self._silence = None
+
+    def stop(self):
+        self.stop_flag.set()
+
+    def _silence_b64(self):
+        if self._silence is None:
+            import numpy as np
+            self._silence = base64.b64encode(np.zeros(16000, dtype="<f4").tobytes()).decode("ascii")
+        return self._silence
+
+    def run(self):
+        if not HAS_MAIX:
+            return
+        key = o5_api_key()
+        if not key:
+            return
+        import numpy as np
+        from websockets.sync.client import connect
+        import websockets
+        header_name = "additional_headers"
+        try:
+            if int(websockets.__version__.split(".")[0]) < 14:
+                header_name = "extra_headers"
+        except Exception:
+            pass
+        sil_b64 = self._silence_b64()
+        unit_no = 0
+        while not self.stop_flag.is_set():
+            ws = None
+            try:
+                ws = connect(O5_REALTIME_URL, max_size=8 << 20, open_timeout=12,
+                             **{header_name: {"Authorization": "Bearer " + key}})
+
+                def recv(timeout=None):
+                    try:
+                        raw = ws.recv(timeout=timeout) if timeout is not None else ws.recv()
+                    except TimeoutError:
+                        return None
+                    except Exception:
+                        return None
+                    if isinstance(raw, bytes):
+                        return None
+                    try:
+                        return json.loads(raw)
+                    except Exception:
+                        return None
+
+                # 握手：queue_done -> session.init，等待 session.created
+                ready = False
+                deadline = _time.time() + 18
+                while _time.time() < deadline and not self.stop_flag.is_set():
+                    ev = recv(timeout=0.3)
+                    if ev is None:
+                        continue
+                    t = ev.get("type")
+                    if t == "session.queue_done":
+                        ws.send(json.dumps({"type": "session.init", "payload": {
+                            "system_prompt": OBSTACLE_PROMPT, "use_tts": False}}, ensure_ascii=False))
+                    elif t == "session.created":
+                        ready = True
+                        break
+                    elif t == "error":
+                        break
+                if not ready:
+                    _time.sleep(2.0)
+                    continue
+
+                buf = []
+                buf_t = 0.0
+                last_kind = None
+                last_alert_t = 0.0
+                next_send = _time.time()
+                while not self.stop_flag.is_set():
+                    now = _time.time()
+                    if now >= next_send:
+                        frame, ft = self.get_frame()
+                        # 没有新画面（如摄像头关闭/乘车段）时暂停发送，避免重复旧帧误报
+                        if frame and now - ft <= 2.5:
+                            unit_no += 1
+                            ws.send(json.dumps({"type": "input.append", "input": {
+                                "input_id": "unit_%06d" % unit_no,
+                                "sample_rate": 16000,
+                                "audio_base64": sil_b64,
+                                "video_frames": [base64.b64encode(frame).decode("ascii")],
+                            }}))
+                            next_send = now + 1.0
+                        else:
+                            next_send = now + 0.2
+                    ev = recv(timeout=0.15)
+                    if ev is not None:
+                        tp = ev.get("type") or ""
+                        if tp == "response.output.delta" and ev.get("kind") == "text":
+                            txt = ev.get("text") or ""
+                            if txt:
+                                buf.append(txt)
+                                buf_t = _time.time()
+                        elif tp in ("response.output.done", "response.output.end") or tp.endswith("turn_eos"):
+                            pass
+                        elif tp in ("session.closed", "error"):
+                            break
+                    if buf and _time.time() - buf_t > 0.25:
+                        full = "".join(buf)
+                        buf = []
+                        kind = None
+                        if "井盖" in full:
+                            kind = "manhole"
+                        elif "台阶" in full:
+                            kind = "steps"
+                        now2 = _time.time()
+                        if kind and (kind != last_kind or now2 - last_alert_t > 5.0):
+                            last_kind = kind
+                            last_alert_t = now2
+                            self.post({"type": "obstacle", "kind": kind})
+                        elif kind is None and now2 - last_alert_t > 8.0:
+                            last_kind = None
+            except Exception:
+                _time.sleep(1.5)
+            finally:
+                try:
+                    if ws is not None:
+                        try:
+                            ws.send(json.dumps({"type": "session.close"}))
+                        except Exception:
+                            pass
+                        ws.close()
+                except Exception:
+                    pass
+            if not self.stop_flag.is_set():
+                _time.sleep(1.0)
+
+
 # 地铁线路主题色（青岛地铁）
 _METRO_COLORS = {
     "1": 0xEAAA00, "2": 0xAF272F, "3": 0x0057B8, "4": 0x007A33,
@@ -697,6 +878,22 @@ def _transit_color(line, typ):
         if k in line:
             return v, True
     return _TRANSIT_FALLBACK[sum(ord(c) for c in line) % len(_TRANSIT_FALLBACK)], True
+
+
+def _split_transit_line(line):
+    """把线路名拆成（大号主文字，徽标后缀）：地铁1号线 -> (1, 号线)；5路 -> (5, 路)"""
+    import re
+    line = (line or "").strip() or "公交"
+    m = re.match(r"^地铁(.+)号线$", line)
+    if m:
+        return m.group(1), "号线"
+    if line.endswith("号线"):
+        return line[:-2], "号线"
+    if line.endswith("路"):
+        return line[:-1], "路"
+    if line.endswith("线") and "快线" not in line:
+        return line[:-1], "线"
+    return line, ""
 
 
 # 步行导航布局参数
@@ -801,6 +998,13 @@ class VoiceSession(threading.Thread):
         if self.stop_flag.is_set():
             return
         if places:
+            if erd is not None:
+                try:
+                    _erd_publish(erd.call_application(
+                        erd.new_trace_id("req"), "NAVIGATE",
+                        {"destination": kw, "query": said, "raw_text": said}, said))
+                except Exception:
+                    pass
             self.post({"type": "places", "text": "已为您查找到%d个地点" % len(places), "places": places})
         else:
             self.post({"type": "reply", "text": "未查找到相关地点，请换个说法再试试"})
@@ -1446,11 +1650,22 @@ class CareStarUI:
         self._light = None
         self._flash_on = False
         self._flash_btn = None
-        self._flash_text = None
+        self._flash_canvas = None
+        self._flash_buf = None
+        self._flash_buf_off = None
+        self._flash_buf_on = None
         self._transit_page = None
         self._transit_texts = []
         self._transit_key = None
         self._spoken_key = None
+
+        # 障碍物检测（MiniCPM-o 5）：左侧提醒卡片 + 最新摄像头帧
+        self._obs_det = None
+        self._obs_frame = None
+        self._obs_frame_t = 0.0
+        self._obs_card = None
+        self._obs_text = None
+        self._obstacle_until = 0.0
 
         self._build()
 
@@ -1899,6 +2114,13 @@ class CareStarUI:
         if self.mode != "searching":
             return
         if places:
+            if erd is not None:
+                try:
+                    _erd_publish(erd.call_application(
+                        erd.new_trace_id("req"), "NAVIGATE",
+                        {"destination": keyword, "query": keyword, "raw_text": keyword}, keyword))
+                except Exception:
+                    pass
             self._post_voice({"type": "places", "text": "已为您查找到%d个地点" % len(places), "places": places})
         else:
             self._post_voice({"type": "error", "text": "未查找到相关地点，请稍后再试"})
@@ -2035,7 +2257,33 @@ class CareStarUI:
             _clear_busy()
         self._prev_gray = None
 
+    def _stop_obstacle_detector(self):
+        if self._obs_det is not None:
+            try:
+                self._obs_det.stop()
+            except Exception:
+                pass
+            self._obs_det = None
+        self._obs_frame = None
+        self._obs_frame_t = 0.0
+        self._obstacle_until = 0.0
+
+    def _start_obstacle_detector(self):
+        if not HAS_MAIX or self._obs_det is not None:
+            return
+        if not o5_api_key():
+            return
+        try:
+            self._obs_det = ObstacleDetector(self._get_obs_frame, self._post_voice)
+            self._obs_det.start()
+        except Exception:
+            self._obs_det = None
+
+    def _get_obs_frame(self):
+        return self._obs_frame, self._obs_frame_t
+
     def _clear_nav_page(self):
+        self._stop_obstacle_detector()
         self._close_nav_camera()
         try:
             if self._flash_on or self._light is not None:
@@ -2068,7 +2316,10 @@ class CareStarUI:
         self._nav_cam_canvas = None
         self._nav_cam_buf = None
         self._flash_btn = None
-        self._flash_text = None
+        self._flash_canvas = None
+        self._flash_buf = None
+        self._obs_card = None
+        self._obs_text = None
         self._target_bearing = None
         self._nav_distance = None
         self._nav_cam_fail = False
@@ -2088,6 +2339,25 @@ class CareStarUI:
         self._clear_bus_page()
 
     # ---- 闪光灯（启用摄像头时可用，右上角按钮） ----
+    def _load_flash_bufs(self):
+        """加载手电筒按钮两态位图（70x70 RGB565）：关=深色底白图标，开=蓝底白图标"""
+        if self._flash_buf_off is not None and self._flash_buf_on is not None:
+            return
+        try:
+            with open(os.path.join(HERE, "assets", "flash_off.bin"), "rb") as fp:
+                self._flash_buf_off = fp.read()
+            with open(os.path.join(HERE, "assets", "flash_on.bin"), "rb") as fp:
+                self._flash_buf_on = fp.read()
+        except Exception:
+            off = bytearray(70 * 70 * 2)
+            on = bytearray(70 * 70 * 2)
+            for i in range(0, len(off), 2):
+                off[i] = 0x0C
+                on[i] = 0x5F
+                on[i + 1] = 0x04   # RGB565 近似 #0088FF
+            self._flash_buf_off = bytes(off)
+            self._flash_buf_on = bytes(on)
+
     def _set_flash(self, on):
         on = bool(on)
         if HAS_MAIX:
@@ -2103,11 +2373,11 @@ class CareStarUI:
                 pass
         self._flash_on = on
         try:
-            if self._flash_btn is not None:
-                self._flash_btn.set_style_border_color(lv.color_hex(C_AMBER if on else 0x666666), 0)
-                self._flash_btn.set_style_bg_color(lv.color_hex(0x3A2A00 if on else 0x0C0C0C), 0)
-            if self._flash_text is not None:
-                self._flash_text.set_text("闪光灯 开" if on else "闪光灯 关")
+            # 手电筒按钮：关=深色底白图标，开=蓝底白图标（70x70 位图切换）
+            src = self._flash_buf_on if on else self._flash_buf_off
+            if src is not None and self._flash_buf is not None and self._flash_canvas is not None:
+                self._flash_buf[:] = src
+                self._flash_canvas.invalidate()
         except Exception:
             pass
 
@@ -2120,6 +2390,11 @@ class CareStarUI:
         if TTS_DEV is not None and text:
             try:
                 TTS_DEV.say(text)
+            except Exception:
+                pass
+        if text and erd is not None:
+            try:
+                _erd_publish(erd.tts_calling_param({"tts_text": text}, {"priority": 3}))
             except Exception:
                 pass
 
@@ -2217,47 +2492,73 @@ class CareStarUI:
         self._transit_page = page
         f = self.fonts
 
-        def add(txt, weight, size, col, y):
-            wpx = text_px_width(txt, size)
-            t = Text(page, f, txt, weight, size, col, max(8, (W - wpx) // 2), y)
+        big, suffix = _split_transit_line(line)
+
+        def add_at(txt, weight, size, col, x, ink_y, bg=C_BLACK):
+            t = Text(page, f, txt, weight, size, col, int(x), int(ink_y), bg=bg)
             self._transit_texts.append(t)
             return t
 
-        add("请乘坐地铁" if is_metro else "请乘坐公交", "regular", 30, C_WHITE, 34)
-
-        # 主题色色块 + 线路名称
-        block = lv.obj(page)
-        block.set_pos(46, 88)
-        block.set_size(548, 120)
-        block.set_style_radius(0, 0)
-        block.set_style_bg_color(lv.color_hex(color), 0)
-        block.set_style_bg_opa(lv.OPA.COVER, 0)
-        block.set_style_border_width(2, 0)
-        block.set_style_border_color(lv.color_hex(C_WHITE), 0)
-        block.set_style_border_opa(lv.OPA.COVER, 0)
-        block.set_style_pad_all(0, 0)
-        self._no_scroll(block)
-        try:
-            block.remove_flag(lv.OBJ_FLAG.CLICKABLE)
-        except Exception:
-            pass
-        lw = text_px_width(line, 50)
-        t = Text(block, f, line, "medium", 50, C_WHITE, max(6, (548 - lw) // 2), 30, bg=color)
-        self._transit_texts.append(t)
+        # 线路主标识：大号数字/名称 + 主题色徽标（地铁1号线 -> [1] [号线]；5路 -> [5] [路]）
+        font_big = 56 if len(big) <= 2 else 44
+        while font_big > 30 and text_px_width(big, font_big) > 150:
+            font_big -= 4
+        bw = text_px_width(big, font_big)
+        add_at(big, "medium", font_big, C_WHITE, 40, 50 + (80 - font_big) // 2)
+        badge_x = max(80, 40 + bw + 12) if suffix else (40 + bw + 24)
+        if suffix:
+            badge = lv.obj(page)
+            badge.set_pos(badge_x, 70)
+            badge.set_size(110, 48)
+            badge.set_style_radius(0, 0)
+            badge.set_style_bg_color(lv.color_hex(color), 0)
+            badge.set_style_bg_opa(lv.OPA.COVER, 0)
+            badge.set_style_border_width(2, 0)
+            badge.set_style_border_color(lv.color_hex(C_WHITE), 0)
+            badge.set_style_border_opa(lv.OPA.COVER, 0)
+            badge.set_style_pad_all(0, 0)
+            self._no_scroll(badge)
+            try:
+                badge.remove_flag(lv.OBJ_FLAG.CLICKABLE)
+            except Exception:
+                pass
+            st_txt = Text(badge, f, suffix, "medium", 33, C_WHITE, 0, 0, center=(55, 24), bg=color)
+            self._transit_texts.append(st_txt)
+            dir_x = badge_x + 110 + 20
+        else:
+            dir_x = badge_x
 
         to = st.get("to") or ""
         frm = st.get("from") or ""
         via = st.get("via_num") or ""
+
+        # 开往 XX 方向（右侧一行，超宽自动缩小字号）
         if to:
-            add("开往 " + to, "medium", 42, C_WHITE, 234)
+            dtext = "开往 %s 方向" % to
+            dsize = 36
+            while dsize > 20 and dir_x + text_px_width(dtext, dsize) > W - 16:
+                dsize -= 2
+            add_at(dtext, "medium", dsize, C_WHITE, dir_x, 70 + (52 - dsize) // 2)
+
+        # 您在 XX 站上车
         if frm:
-            add("在 %s 站 上车" % frm, "regular", 30, C_MUTED, 304)
+            bsize = 30
+            btext = "您在 %s 站上车" % frm
+            while bsize > 20 and 43 + text_px_width(btext, bsize) > W - 16:
+                bsize -= 2
+            add_at(btext, "regular", bsize, C_MUTED, 43, 142)
+
+        # 请坐 N 站 / 在 XX 站下车（两行大字，第二行琥珀色强调）
         if to:
-            if via:
-                add("坐 %s 站，在 %s 站 下车" % (via, to), "medium", 36, C_AMBER, 354)
-            else:
-                add("在 %s 站 下车" % to, "medium", 36, C_AMBER, 354)
-        add("长按屏幕可跳过本段", "regular", 18, 0x666666, 446)
+            line1 = ("请坐 %s 站" % via) if via else "请上车"
+            ssize = 48
+            while ssize > 28 and 43 + text_px_width("在 %s 站下车" % to, ssize) > W - 16:
+                ssize -= 4
+            add_at(line1, "medium", ssize, C_WHITE, 43, 297 + (70 - ssize) // 2)
+            add_at("在 %s 站下车" % to, "medium", ssize, C_AMBER, 43, 367 + (70 - ssize) // 2)
+
+        hint = "长按屏幕可跳过本段"
+        add_at(hint, "regular", 18, 0x666666, 320 - text_px_width(hint, 18) // 2, 446)
         self._speak_step()
 
     def _navigate_to(self, idx):
@@ -2396,10 +2697,10 @@ class CareStarUI:
         tl.add_flag(lv.OBJ_FLAG.HIDDEN)
         self._nav_target_line = tl
 
-        # 中间刻度（朝向对齐后变绿）
+        # 中间刻度（贯穿整条刻度带，朝向对齐 ±5° 后变绿）
         ct = lv.obj(strip)
-        ct.set_size(4, 34)
-        ct.set_pos(NAV_STRIP_W // 2 - 2, 2)
+        ct.set_size(9, NAV_STRIP_H)
+        ct.set_pos(NAV_STRIP_W // 2 - 5, 0)
         ct.set_style_radius(0, 0)
         ct.set_style_bg_color(lv.color_hex(0x111111), 0)
         ct.set_style_bg_opa(lv.OPA.COVER, 0)
@@ -2412,30 +2713,53 @@ class CareStarUI:
             pass
         self._nav_center_tick = ct
 
-        # 4) 右上角：闪光灯开关按钮（启用摄像头时可用）
-        fb = lv.obj(page)
-        fb.set_pos(474, 20)
-        fb.set_size(146, 40)
-        fb.set_style_radius(0, 0)
-        fb.set_style_bg_color(lv.color_hex(0x0C0C0C), 0)
-        fb.set_style_bg_opa(lv.OPA.COVER, 0)
-        fb.set_style_border_width(2, 0)
-        fb.set_style_border_color(lv.color_hex(0x666666), 0)
-        fb.set_style_border_opa(lv.OPA.COVER, 0)
-        fb.set_style_pad_all(0, 0)
-        self._no_scroll(fb)
-        fb.add_flag(lv.OBJ_FLAG.CLICKABLE)
-        fb.add_event_cb(self._on_flash_click, lv.EVENT.CLICKED, None)
-        self._flash_btn = fb
-        ft = Text(fb, f, "闪光灯 关", "regular", 20, C_WHITE, 0, 0, center=(73, 20))
-        self._flash_text = ft
-        self._nav_texts.append(ft)
+        # 4) 右上角：手电筒按钮（70x70 图标按钮；开=蓝底白图标，关=深色底白图标）
+        self._load_flash_bufs()
+        fbuf = bytearray(70 * 70 * 2)
+        if self._flash_buf_off is not None:
+            fbuf[:] = self._flash_buf_off
+        self._flash_buf = fbuf
+        fc = lv.canvas(page)
+        fc.set_buffer(fbuf, 70, 70, lv.COLOR_FORMAT.RGB565)
+        fc.set_pos(544, 20)
+        try:
+            fc.remove_flag(lv.OBJ_FLAG_SCROLLABLE)
+        except Exception:
+            pass
+        fc.add_flag(lv.OBJ_FLAG.CLICKABLE)
+        fc.add_event_cb(self._on_flash_click, lv.EVENT.CLICKED, None)
+        self._flash_btn = fc
+        self._flash_canvas = fc
         self._flash_on = False
         if HAS_MAIX:
             try:
                 self._set_flash(False)
             except Exception:
                 pass
+
+        # 5) 障碍物提醒卡片（位于手电筒按钮左侧；仅检测到台阶/井盖时显示）
+        card = lv.obj(page)
+        card.set_pos(402, 20)
+        card.set_size(136, 70)
+        card.set_style_radius(0, 0)
+        card.set_style_bg_color(lv.color_hex(0xD32F2F), 0)
+        card.set_style_bg_opa(lv.OPA.COVER, 0)
+        card.set_style_border_width(2, 0)
+        card.set_style_border_color(lv.color_hex(C_WHITE), 0)
+        card.set_style_border_opa(lv.OPA.COVER, 0)
+        card.set_style_pad_all(0, 0)
+        self._no_scroll(card)
+        try:
+            card.remove_flag(lv.OBJ_FLAG.CLICKABLE)
+        except Exception:
+            pass
+        ot = Text(card, f, "小心台阶", "medium", 30, C_WHITE, 0, 0, center=(68, 35), bg=0xD32F2F)
+        card.add_flag(lv.OBJ_FLAG.HIDDEN)
+        self._obs_card = card
+        self._obs_text = ot
+        self._obstacle_until = 0.0
+        self._obs_frame = None
+        self._obs_frame_t = 0.0
 
         # 重置导航进度状态
         self._press_start = None
@@ -2461,6 +2785,7 @@ class CareStarUI:
 
         self._update_nav_ui()
         threading.Thread(target=self._plan_nav, args=(place,), daemon=True).start()
+        self._start_obstacle_detector()
 
     def _plan_nav(self, place):
         """后台计算：当前位置 -> 目的地 的方位角、距离与步行路线步骤"""
@@ -2609,6 +2934,14 @@ class CareStarUI:
     def _update_nav_ui(self):
         if self._nav_page is None:
             return
+        # 障碍物提醒卡片超时自动隐藏
+        if self._obstacle_until and _time.time() > self._obstacle_until:
+            self._obstacle_until = 0.0
+            if self._obs_card is not None:
+                try:
+                    self._obs_card.add_flag(lv.OBJ_FLAG.HIDDEN)
+                except Exception:
+                    pass
         # 地铁/公交乘车段：关闭摄像头，显示居中乘车信息页
         st = self._cur_step()
         if (not self._arrived) and st is not None and st.get("kind") == "bus":
@@ -2842,6 +3175,15 @@ class CareStarUI:
             except Exception:
                 pass
         now = _time.time()
+        # 障碍物检测：约每 0.8 秒保存一帧 JPEG 供 MiniCPM-o 5 分析
+        if im is not None and now - self._obs_frame_t > 0.8:
+            try:
+                self._obs_frame = im.to_jpeg(90).to_bytes()
+                self._obs_frame_t = now
+            except Exception:
+                pass
+        if self._obs_det is None:
+            self._start_obstacle_detector()
         if now - self._last_progress > 1.0:
             self._last_progress = now
             self._update_nav_progress()
@@ -2997,6 +3339,16 @@ class CareStarUI:
                                         C_AMBER if soon else C_WHITE, W - 80 - 24 - wpx, 15))
 
         self._bus_texts.append(Text(page, f, "到站时间按发车间隔估算，仅供参考", "regular", 16, 0x666666, 40, 452))
+        # 按 ERD Bus_Information 上报各线路参考到站信息（供树莓派/云端队友读取）
+        if erd is not None:
+            try:
+                for ln in lines:
+                    eta = ln.get("eta", 8)
+                    _erd_publish(erd.bus_information(
+                        erd.new_trace_id("rec_trip"), remain_stops=-1,
+                        remain_mins=eta, next_interval_mins=eta))
+            except Exception:
+                pass
         self._speak("已到达公交站台，请在站台候车")
 
     def _on_voice_poll(self, timer=None):
@@ -3046,6 +3398,29 @@ class CareStarUI:
             elif t == "bus":
                 if self.mode == "nav":
                     self._show_bus(m.get("stop") or {})
+            elif t == "obstacle":
+                if self.mode == "nav" and self._nav_page is not None:
+                    kind = m.get("kind")
+                    if kind in ("steps", "manhole"):
+                        label = "小心井盖" if kind == "manhole" else "小心台阶"
+                        say = "请小心井盖" if kind == "manhole" else "请小心台阶"
+                        if self._obs_text is not None:
+                            self._obs_text.set_text(label)
+                        if self._obs_card is not None:
+                            try:
+                                self._obs_card.remove_flag(lv.OBJ_FLAG.HIDDEN)
+                            except Exception:
+                                pass
+                        self._obstacle_until = _time.time() + 4.0
+                        self._speak(say)
+                        if erd is not None:
+                            try:
+                                _erd_publish(erd.obstacle_alert(
+                                    "manhole" if kind == "manhole" else "steps", say,
+                                    risk_level=erd.RISK_HIGH, distance_m=-1,
+                                    zone=erd.ZONE_CENTER, command=erd.CMD_STOP))
+                            except Exception:
+                                pass
             elif t == "error":
                 self.mode = "result"
                 self.txt_said.set_text(wrap_text(m.get("text", ""), 13))
