@@ -91,13 +91,14 @@ public sealed partial class MainActivity
 
     private void Page(string title, int active, string subtitle = "")
     {
+        displayedEvent = null;
         body.RemoveAllViews();
         heading.Text = title;
         status.Text = subtitle;
         scroll.ScrollTo(0, 0);
         dock.RemoveAllViews();
         int[] icons = [Resource.Drawable.nav_guard, Resource.Drawable.nav_path, Resource.Drawable.nav_care, Resource.Drawable.nav_more];
-        string[] names = ["守护", "轨迹", "关怀", "更多"];
+        string[] names = ["守护", "轨迹", "回忆", "更多"];
         Action[] actions = [Home, TrackPicker, () => Perform(Memories), More];
         for (int i = 0; i < names.Length; i++)
         {
@@ -162,6 +163,14 @@ public sealed partial class MainActivity
     private void Dashboard(DeviceStatus state, TimelineItem[] events)
     {
         Page("家庭守护", 0, "设备  ·  " + state.DeviceId);
+        var relevant = events.Where(x => x.Event.Kind is "alert" or "contact_call" or "contact_message").Reverse().ToList();
+        bool Pending(TimelineItem x) => x.Event.Kind == "alert" && x.AcknowledgedAtMs is null;
+        var pending = relevant.Where(Pending).OrderBy(x => AlertText.Simulated(x.Event)).ToList();
+        if (pending.Count > 0)
+        {
+            body.AddView(Label($"待响应  {pending.Count}", 18, pending.Any(x => !AlertText.Simulated(x.Event)) ? Red : Gold, true), Layout(8));
+            foreach (var entry in pending) EventRow(entry);
+        }
         var hero = Card("#103E46");
         var head = Stack(true);
         head.SetGravity(GravityFlags.CenterVertical);
@@ -187,12 +196,9 @@ public sealed partial class MainActivity
         contact.Click += (_, _) => Perform(Profile);
         route.Click += (_, _) => TrackPicker();
         body.AddView(quick, Layout(12));
-        var relevant = events.Where(x => x.Event.Kind is "alert" or "contact_call" or "contact_message").Reverse().ToList();
-        bool Pending(TimelineItem x) => x.Event.Kind == "alert" && x.AcknowledgedAtMs is null;
-        int count = relevant.Count(Pending);
         var row = Stack(true);
         row.SetGravity(GravityFlags.CenterVertical);
-        row.AddView(Label(count == 0 ? "告警与消息" : $"待响应告警  {count}", 18, count == 0 ? Ink : "#AC392C", true), Layout(0, 1));
+        row.AddView(Label("最近记录", 18, Ink, true), Layout(0, 1));
         var refresh = Label("刷新", 15, Accent, true);
         refresh.SetPadding(Dp(12), Dp(10), Dp(10), Dp(10));
         refresh.Click += (_, _) => Perform(ShowDashboard);
@@ -204,16 +210,9 @@ public sealed partial class MainActivity
             empty.AddView(Label("暂无告警与消息", 17, Ink, true));
             empty.AddView(Label("设备上报的安全事件和联系请求会显示在这里。", 14, Muted), Layout(6));
         }
-        foreach (var item in relevant.OrderByDescending(Pending).Take(Math.Max(50, count)))
-        {
-            bool urgent = Pending(item);
-            var card = Card(urgent ? "#FFECE7" : Paper);
-            string title = item.Event.Kind switch { "contact_call" => "长辈请求联系", "contact_message" => "亲情消息", _ => AlertText.Title(item.Event) };
-            card.AddView(Label(title, 17, urgent ? "#A32B21" : Ink, true));
-            string tag = urgent ? "等待响应" : item.AcknowledgedAtMs.HasValue ? "已响应" : "查看详情";
-            card.AddView(Label(LocalTime(item.Event.TimestampMs) + "    ·    " + tag + "  ›", 14, Muted), Layout(8));
-            card.Click += (_, _) => Perform(() => Detail(item.Event.EventId));
-        }
+        foreach (var item in relevant.Where(x => !Pending(x)).Take(50)) EventRow(item);
+        if (pending.Count > 0 && pending.Count == relevant.Count)
+            Text("响应后的告警会保留在这里。");
     }
 }
 

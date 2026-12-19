@@ -83,31 +83,46 @@ public sealed partial class MainActivity : Activity
         body.AddView(Label(value, 15, Muted), Layout(14));
     }
 
-    private EditText Input(string label, string value, bool password = false)
+    private LinearLayout Section(string title)
     {
-        Text(label);
-        var edit = new EditText(this) { Text = value, TextSize = 16, Background = Fill(Paper, 12) };
+        var section = Card();
+        section.AddView(Label(title, 18, Ink, true));
+        return section;
+    }
+
+    private EditText Input(string label, string value, bool password = false, LinearLayout? group = null)
+    {
+        var host = group ?? body;
+        host.AddView(Label(label, 14, Muted), Layout(12));
+        var edit = new EditText(this) { Text = value, TextSize = 16, Background = Fill(group == null ? Paper : Mist, 12) };
         edit.SetSingleLine(true);
         edit.SetTextColor(C(Ink));
         edit.SetPadding(Dp(14), Dp(12), Dp(14), Dp(12));
         if (password) edit.InputType = InputTypes.ClassText | InputTypes.TextVariationPassword;
-        body.AddView(edit, Layout(6));
+        host.AddView(edit, Layout(6));
         return edit;
     }
 
     private void Settings()
     {
         Page("连接设置", 3, "扫码绑定会自动填写服务地址与设备信息。");
-        var pairing = Card();
-        pairing.AddView(Label("连接守护星", 18, Ink, true));
-        PairButtons(pairing);
-        body.AddView(Label("手动设置", 18, Ink, true), Layout(22));
         var current = Connection.Load(this);
-        var host = Input("服务 HTTPS 地址", current.Server);
-        var device = Input("设备编号", current.Device);
-        var family = Input("家属密钥", current.Token, true);
-        var phone = Input("手机预案设备密钥（选填）", Connection.Load(this, true).Token, true);
-        Button(body, "保存连接并开启告警通知", () => Perform(async () =>
+        var pairing = Section(current.Token.Length == 0 ? "连接守护星" : "已绑定设备");
+        if (current.Token.Length > 0)
+            pairing.AddView(Label(current.Device, 18, Accent, true), Layout(6));
+        PairButtons(pairing);
+        var advanced = Stack();
+        ActionButton(body, "手动配置服务与密钥", () =>
+            advanced.Visibility = advanced.Visibility == ViewStates.Gone ? ViewStates.Visible : ViewStates.Gone);
+        advanced.Visibility = ViewStates.Gone;
+        advanced.Background = Fill(Paper, 18);
+        advanced.SetPadding(Dp(16), Dp(4), Dp(16), Dp(16));
+        body.AddView(advanced, Layout(12));
+        var host = Input("服务 HTTPS 地址", current.Server, false, advanced);
+        var device = Input("设备编号", current.Device, false, advanced);
+        var family = Input("家属密钥", current.Token, true, advanced);
+        var phone = Input("手机预案设备密钥（选填）", Connection.Load(this, true).Token, true, advanced);
+        Button(advanced, "保存连接并开启告警通知", () => Perform(async () =>
         {
             var candidate = new Connection(host.Text!.Trim(), device.Text!.Trim(), family.Text!.Trim());
             await SaveConnection(candidate, phone.Text?.Trim() ?? "");
@@ -194,68 +209,7 @@ public sealed partial class MainActivity : Activity
     private async Task Detail(string id)
     {
         var item = await Family.Get<TimelineItem>($"events/{Uri.EscapeDataString(id)}");
-        Page("事件详情", 0, "点击底部守护返回设备状态");
-        Text($"{AlertText.Title(item.Event)} · {LocalTime(item.Event.TimestampMs)}");
-        if (item.Event.Kind == "alert")
-        {
-            Text(item.AcknowledgedAtMs is long stamp ? $"家属已响应 · {LocalTime(stamp)}" : "等待家属响应");
-            if (AlertText.Measurements(item.Event) is { } measurements) Text(measurements);
-        }
-        Text(Get(item.Event.Data, "content", Get(item.Event.Data, "summary", "")));
-        if (item.Event.Data.TryGetProperty("position", out var position) && position.ValueKind == JsonValueKind.Object)
-        {
-            string lat = Get(position, "lat"), lon = Get(position, "lon");
-            Text($"WGS84 {lat}, {lon}");
-            Button(body, "用地图打开", () => Open(Intent.ActionView, $"geo:{lat},{lon}?q={lat},{lon}"));
-        }
-        var photo = Get(item.Event.Data, "photo_base64");
-        if (photo.Length > 0)
-        {
-            var bytes = Convert.FromBase64String(photo);
-            var view = new ImageView(this);
-            view.SetImageBitmap(BitmapFactory.DecodeByteArray(bytes, 0, bytes.Length));
-            view.SetAdjustViewBounds(true);
-            body.AddView(view);
-        }
-        if (item.Event.Kind == "alert" && item.AcknowledgedAtMs is null)
-        {
-            var live = new ImageView(this);
-            live.SetAdjustViewBounds(true);
-            body.AddView(live);
-            Button(body, "查看现场连续画面（60 秒）", () => Perform(async () =>
-            {
-                for (int frame = 0; frame < 30 && live.Parent is not null; frame++)
-                {
-                    try
-                    {
-                        var scene = await Family.Get<DeviceEvent>($"events/{Uri.EscapeDataString(id)}/scene");
-                        var jpg = Convert.FromBase64String(Get(scene.Data, "photo_base64"));
-                        live.SetImageBitmap(BitmapFactory.DecodeByteArray(jpg, 0, jpg.Length));
-                    }
-                    catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound)
-                    {
-                        status.Text = "等待设备现场画面";
-                    }
-                    await Task.Delay(2000);
-                }
-            }));
-        }
-        var phone = Get(item.Event.Data, "phone");
-        if (item.Event.Kind == "alert" && phone.Length == 0)
-        {
-            var profile = await Family.Get<ProfileUpdate>("profile");
-            phone = Get(profile.Profile, "elder_phone");
-        }
-        if (phone.Length > 0)
-            Button(body, "打开拨号器", () => Open(Intent.ActionDial, "tel:" + Uri.EscapeDataString(phone)));
-        if (item.Event.Kind == "alert" && item.AcknowledgedAtMs is null)
-            Button(body, "确认已响应", () => Perform(async () =>
-            {
-                await Family.Send<TimelineItem>(HttpMethod.Post, $"events/{Uri.EscapeDataString(id)}/ack", new { });
-                await Detail(id);
-            }));
-        else if (item.AcknowledgedAtMs is { } stamp)
-            Text($"已响应 · {LocalTime(stamp)}");
+        RenderDetail(item);
     }
 
     private void Open(string action, string uri)
@@ -267,27 +221,47 @@ public sealed partial class MainActivity : Activity
     private void TrackPicker()
     {
         Page("历史轨迹", 1, "按日期查看设备上报的位置");
-        var date = Input("日期（年-月-日）", DateTime.Today.ToString("yyyy-MM-dd"));
-        Button(body, "读取轨迹", () => Perform(async () =>
+        var day = DateTime.Today;
+        var select = Section("查询日期");
+        var date = Label(day.ToString("yyyy 年 M 月 d 日") + "   ▾", 17, Accent, true);
+        date.SetPadding(0, Dp(14), 0, Dp(14));
+        date.Click += (_, _) => new DatePickerDialog(this, (_, e) =>
         {
-            var start = new DateTimeOffset(DateTime.ParseExact(date.Text!, "yyyy-MM-dd", null));
-            var end = new DateTimeOffset(start.LocalDateTime.AddDays(1));
+            day = e.Date;
+            date.Text = day.ToString("yyyy 年 M 月 d 日") + "   ▾";
+            while (body.ChildCount > 1) body.RemoveViewAt(1);
+        }, day.Year, day.Month - 1, day.Day).Show();
+        select.AddView(date);
+        ActionButton(select, "查看当天轨迹", () => Perform(async () =>
+        {
+            var start = new DateTimeOffset(day);
+            var end = new DateTimeOffset(day.AddDays(1));
             var events = await History($"since={start.ToUnixTimeMilliseconds()}&until={end.ToUnixTimeMilliseconds()}");
-            foreach (var child in Enumerable.Range(3, body.ChildCount - 3).Reverse()) body.RemoveViewAt(child);
+            if (select.Parent == null || start.LocalDateTime != day) return;
+            while (body.ChildCount > 1) body.RemoveViewAt(1);
             var points = events.Where(x => x.Event.Kind == "track")
                 .Select(x => (x.Event.Data.GetProperty("lat").GetDouble(), x.Event.Data.GetProperty("lon").GetDouble())).ToArray();
-            if (points.Length == 0) Text("当天没有收到定位数据");
-            else
+            if (points.Length > 0)
             {
-                var track = new TrackView(this, points);
-                body.AddView(track, new LinearLayout.LayoutParams(-1, Dp(220)));
+                var summary = Section($"当天轨迹 · {points.Length} 个定位点");
+                summary.AddView(new TrackView(this, points), new LinearLayout.LayoutParams(-1, Dp(180)));
                 var last = events.Last(x => x.Event.Kind == "track");
-                Button(body, "用地图打开最后定位", () => Open(Intent.ActionView,
+                ActionButton(summary, "查看最后定位", () => Open(Intent.ActionView,
                     $"geo:{Get(last.Event.Data, "lat")},{Get(last.Event.Data, "lon")}"));
             }
-            foreach (var entry in events.Where(x => x.Event.Kind is "milestone" or "track").TakeLast(50))
-                Text($"{LocalTime(entry.Event.TimestampMs)} · {Get(entry.Event.Data, "text", entry.Event.Kind)}");
-        }));
+            else Section("当天暂无定位记录");
+            var entries = events.Where(x => x.Event.Kind is "milestone" or "track").TakeLast(50).Reverse().ToArray();
+            if (entries.Length == 0) return;
+            var list = Section("行程记录");
+            foreach (var entry in entries)
+            {
+                Rule(list);
+                var row = Line(list, 12);
+                row.AddView(Label(DateTimeOffset.FromUnixTimeMilliseconds(entry.Event.TimestampMs).ToLocalTime().ToString("HH:mm"), 14, Accent, true),
+                    new LinearLayout.LayoutParams(Dp(64), -2));
+                row.AddView(Label(Get(entry.Event.Data, "text", entry.Event.Kind == "track" ? "位置更新" : "行程节点"), 15), Layout(0,1));
+            }
+        }), true);
     }
 
     private async Task Profile()
@@ -295,27 +269,33 @@ public sealed partial class MainActivity : Activity
         var original = await Family.Get<ProfileUpdate>("profile");
         var content = JsonNode.Parse(original.Profile.GetRawText())!.AsObject();
         Page("亲情配置", 3, "联系方式、家与回程指引");
-        var home = Input("常用回家地址", Get(original.Profile, "home_address"));
-        var callback = Input("长辈回拨号码", Get(original.Profile, "elder_phone"));
+        var people = Section("紧急联系");
+        var callback = Input("长辈回拨号码", Get(original.Profile, "elder_phone"), group: people);
+        callback.InputType = InputTypes.ClassPhone;
         var firstContact = content["contacts"] is JsonArray { Count: > 0 } contactsList ? contactsList[0] : null;
-        var contact = Input("第一个家属联系人姓名", (string?)firstContact?["name"] ?? "");
-        var number = Input("该联系人的号码", (string?)firstContact?["phone"] ?? "");
+        var contact = Input("首位家属联系人", (string?)firstContact?["name"] ?? "", group: people);
+        var number = Input("家属电话", (string?)firstContact?["phone"] ?? "", group: people);
+        number.InputType = InputTypes.ClassPhone;
+        var settings = Section("每周回忆");
+        var day = Input("推送日（周日为 0，周六为 6）", content["memoir"]?["weekday"]?.ToJsonString() ?? "0", group: settings);
+        day.InputType = InputTypes.ClassNumber;
+        var time = Input("推送时间", (string?)content["memoir"]?["time"] ?? "20:00", group: settings);
+        var zone = Input("时区", (string?)content["memoir"]?["timezone"] ?? "Asia/Shanghai", group: settings);
+        var taboo = Input("避开的话题（用逗号分隔）", content["taboo_terms"] is JsonArray terms
+            ? string.Join("，", terms.Select(term => (string?)term)) : "", group: settings);
+        var address = Section("回家与安全范围");
+        var home = Input("常用回家地址", Get(original.Profile, "home_address"), group: address);
         var homePoint = content["home_position"] is JsonObject homeCoordinates
             ? $"{homeCoordinates["lat"]},{homeCoordinates["lon"]}" : "";
-        var homeCoords = Input("回家坐标（纬度,经度，可选）", homePoint);
+        var homeCoords = Input("坐标（纬度, 经度）", homePoint, group: address);
         var fence = content["geofence"] as JsonObject;
         var fenceText = fence?["center"] is JsonObject center
             ? $"{center["lat"]},{center["lon"]},{fence["radius_m"]}" : "";
-        var geofence = Input("地理围栏（纬度,经度,半径米，可选）", fenceText);
-        var day = Input("每周推送日（周日 0，周一 1，以此类推）", (string?)content["memoir"]?["weekday"]?.ToJsonString() ?? "0");
-        var taboo = Input("避开话题（用逗号分隔）", content["taboo_terms"] is JsonArray terms
-            ? string.Join("，", terms.Select(term => (string?)term)) : "");
-        var time = Input("每周推送时间", (string?)content["memoir"]?["time"] ?? "20:00");
-        var zone = Input("时区", (string?)content["memoir"]?["timezone"] ?? "Asia/Shanghai");
+        var geofence = Input("围栏（纬度, 经度, 半径米）", fenceText, group: address);
         var firstGuide = content["guides"] is JsonArray { Count: > 0 } guideList ? guideList[0] : null;
-        var guide = Input("回家指引文字", (string?)firstGuide?["text"] ?? "");
+        var guide = Input("回家指引文字", (string?)firstGuide?["text"] ?? "", group: address);
         byte[]? newGuide = null;
-        Button(body, "录制 5 秒亲情指引", () => Perform(async () =>
+        Button(address, "录制 5 秒亲情指引", () => Perform(async () =>
         {
             newGuide = await Record(5);
             if (newGuide is not null) status.Text = "已录制。保存后下发到设备。";
@@ -344,8 +324,8 @@ public sealed partial class MainActivity : Activity
             content["memoir"] = new JsonObject { ["weekday"] = int.Parse(day.Text!), ["time"] = time.Text, ["timezone"] = zone.Text };
             var payload = new ProfileUpdate(JsonSerializer.SerializeToElement(content), original.ProfileVersion);
             await Family.Send<ProfileUpdate>(HttpMethod.Put, "profile", payload);
-            status.Text = "配置已保存";
             await Profile();
+            status.Text = "配置已保存";
         }));
     }
 
@@ -366,27 +346,34 @@ public sealed partial class MainActivity : Activity
         return new JsonObject { ["center"] = point, ["radius_m"] = meters };
     }
 
-    private async Task Memories()
+    private async Task CareRecords()
     {
         var events = await History("");
         Page("关怀记录", 2, "查找过往回忆与关怀提醒");
-        var filter = Input("按年代或人物搜索", "");
-        Button(body, "筛选回忆", () =>
+        var search = Section("查找回忆");
+        var filter = Input("人物、年代或关键词", "", group: search);
+        void Render()
         {
-            for (int i = body.ChildCount - 1; i >= 3; i--) body.RemoveViewAt(i);
+            while (body.ChildCount > 1) body.RemoveViewAt(1);
             foreach (var item in events.Where(x => x.Event.Kind is "memoir" or "care").Reverse())
             {
                 if (!item.Event.Data.ToString().Contains(filter.Text ?? "", StringComparison.OrdinalIgnoreCase)) continue;
-                Text($"{LocalTime(item.Event.TimestampMs)} · {Get(item.Event.Data, "title", "关怀提醒")}");
-                if (item.Event.Data.TryGetProperty("memories", out var memories))
+                var entry = Section(Get(item.Event.Data, "title", AlertText.Heading(item.Event)));
+                entry.AddView(Label(LocalTime(item.Event.TimestampMs), 13, Muted), Layout(5));
+                if (item.Event.Data.TryGetProperty("memories", out var memories) && memories.ValueKind == JsonValueKind.Array)
                     foreach (var node in memories.EnumerateArray())
                     {
                         node.TryGetProperty("attributes", out var attributes);
-                        Text(Get(node, "canonical_name") + "  " + Get(attributes, "summary"));
+                        Rule(entry);
+                        entry.AddView(Label(Get(node, "canonical_name"), 16, Accent, true), Layout(12));
+                        entry.AddView(Label(Get(attributes, "summary"), 15), Layout(5));
                     }
-                else Text(Get(item.Event.Data, "summary"));
+                else entry.AddView(Label(Get(item.Event.Data, "summary"), 15), Layout(10));
             }
-        });
+            if (body.ChildCount == 1) Section(string.IsNullOrEmpty(filter.Text) ? "暂无关怀记录" : "没有匹配的记录");
+        }
+        ActionButton(search, "筛选记录", Render);
+        Render();
     }
 
     private void PhoneFallback()

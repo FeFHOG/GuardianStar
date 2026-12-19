@@ -97,6 +97,16 @@ public sealed class DeviceStore
         return JsonSerializer.SerializeToElement(new { nodes, edges }, Wire.Json);
     }
 
+    public JsonElement DemoMemories()
+    {
+        // A separate fixture must never mark a real device online or generate notifications.
+        var archive = path + ".demo-graph.json";
+        if (!File.Exists(archive))
+            return JsonSerializer.SerializeToElement(new { nodes = Array.Empty<object>(), edges = Array.Empty<object>() });
+        using var graph = JsonDocument.Parse(File.ReadAllBytes(archive));
+        lock (gate) return FilterGraph(graph.RootElement);
+    }
+
     public DeviceEvent? Scene(string id)
     {
         lock (gate) return state.Scenes.GetValueOrDefault(id);

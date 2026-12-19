@@ -72,6 +72,11 @@ group.MapPost("/sync", (DeviceSync sync, DeviceStore store) =>
 }).WithMetadata(new Role("device"));
 
 group.MapGet("/status", (DeviceStore store) => store.Status(device));
+group.MapGet("/demo-memories", (HttpContext ctx, DeviceStore store) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    return Results.Ok(store.DemoMemories());
+});
 group.MapGet("/profile", (DeviceStore store) => store.Profile());
 group.MapPut("/profile", (ProfileUpdate update, DeviceStore store) =>
 {
