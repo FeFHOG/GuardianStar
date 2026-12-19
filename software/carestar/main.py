@@ -894,6 +894,7 @@ class GPS(threading.Thread):
                     self.updated = _time.time()
 
 
+ALERTS = None
 GPS_DEV = None      # 设备端全局 GPS 实例（main 中启动）
 
 
@@ -1357,7 +1358,18 @@ class VoiceSession(threading.Thread):
         self.post({"type": "text", "text": said})
         self._find_and_post(key, said)
 
+    def _handle_safety(self, said):
+        if ALERTS is None or self.stop_flag.is_set():
+            return False
+        answer = ALERTS.voice(said)
+        if not answer:
+            return False
+        self.post({"type": "reply", "text": answer, "private": True, "chat": self.chat})
+        return True
+
     def _find_and_post(self, key, said):
+        if self._handle_safety(said):
+            return
         _dbg("find_and_post chat=%s said=%r" % (self.chat, said))
         if self.stop_flag.is_set():
             return
@@ -1417,6 +1429,8 @@ class VoiceSession(threading.Thread):
             self.post({"type": "error", "text": "没有听清，请再说一次"})
             return
         self.post({"type": "text", "text": said})
+        if self._handle_safety(said):
+            return
         reply = _chat_generate_reply(key, said)
         if self.stop_flag.is_set():
             return
@@ -1623,6 +1637,8 @@ class VoiceSession(threading.Thread):
                     break
             _dbg("chat realtime result user=%r reply=%r wait=%.2fs total=%.2fs" % (
                 user_text, reply_text, _time.time() - t_send_done, _time.time() - t_start))
+            if user_text and self._handle_safety(user_text):
+                return
             if not reply_text:
                 raise RuntimeError("empty reply")
             if user_text:
@@ -1666,7 +1682,7 @@ class VoiceSession(threading.Thread):
         import numpy as np
         from maix import audio
         local = os.path.isfile(LOCAL_ASR)
-        if self.chat and key:
+        if self.chat and key and not (local and ALERTS and ALERTS.safety.pending):
             self._run_chat_realtime(key)
             return
         if not local:
@@ -4700,6 +4716,8 @@ class CareStarUI:
                 self._speak(m.get("text", ""))
 
     def cleanup(self):
+        if ALERTS is not None:
+            ALERTS.close()
         try:
             self._stop_stairs_proc()
         except Exception:
@@ -4790,7 +4808,7 @@ def main():
     ui = CareStarUI()
     if HAS_MAIX and proxy is not None:
         ui._ts = proxy
-    global GPS_DEV, TTS_DEV, ULTRASONIC_DEV
+    global GPS_DEV, TTS_DEV, ULTRASONIC_DEV, ALERTS
     if HAS_MAIX:
         try:
             GPS_DEV = GPS()
@@ -4801,6 +4819,19 @@ def main():
             TTS_DEV = TTS()          # 后台加载 MeloTTS（约 10 秒），就绪后播报
         except Exception:
             TTS_DEV = None
+        from pathlib import Path
+        config = Path(HERE) / "run" / "alerts.json"
+        if config.is_file():
+            try:
+                if __package__:
+                    from .alerts import start_alerts
+                else:
+                    from alerts import start_alerts
+                ALERTS = start_alerts(config, lambda text: ui._speak(text, private=True), lambda: GPS_DEV)
+            except Exception as exc:
+                print("设备告警未启动", type(exc).__name__, flush=True)
+        else:
+            print("未配置 run/alerts.json，设备告警未启用", flush=True)
         try:
             ULTRASONIC_DEV = Ultrasonic(ui._post_voice)   # A30/A31 超声波避障
             ULTRASONIC_DEV.start()

@@ -131,7 +131,7 @@ public sealed class MainActivity : Activity
         if (state.HeartRate is { } heart)
             Text($"最近一次心率广播为 {Get(heart.Event.Data, "bpm")} bpm");
         foreach (var item in events.Where(x => x.Event.Kind is "alert" or "contact_call" or "contact_message").Reverse().Take(50))
-            Button(body, $"{Get(item.Event.Data, "sensor_type", item.Event.Kind)} · {LocalTime(item.Event.TimestampMs)}",
+            Button(body, $"{AlertText.Title(item.Event)} · {LocalTime(item.Event.TimestampMs)}",
                 () => Perform(() => Detail(item.Event.EventId)));
     }
 
@@ -141,7 +141,12 @@ public sealed class MainActivity : Activity
     {
         var item = await Family.Get<TimelineItem>($"events/{Uri.EscapeDataString(id)}");
         body.RemoveAllViews();
-        Text($"{Get(item.Event.Data, "sensor_type", item.Event.Kind)} · {LocalTime(item.Event.TimestampMs)}");
+        Text($"{AlertText.Title(item.Event)} · {LocalTime(item.Event.TimestampMs)}");
+        if (item.Event.Kind == "alert")
+        {
+            Text(item.AcknowledgedAtMs is long stamp ? $"家属已响应 · {LocalTime(stamp)}" : "等待家属响应");
+            if (AlertText.Measurements(item.Event) is { } measurements) Text(measurements);
+        }
         Text(Get(item.Event.Data, "content", Get(item.Event.Data, "summary", "")));
         if (item.Event.Data.TryGetProperty("position", out var position) && position.ValueKind == JsonValueKind.Object)
         {

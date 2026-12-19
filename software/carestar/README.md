@@ -112,3 +112,15 @@ Windows/Linux 上安装 Python 3.13、`maix-lvgl==0.1.1`、`pillow` 后可直接
 首次安装可在 CareStar 目录执行 python3 seed_demo.py，已有节点时拒绝覆盖。将 run/luna-demo-v1/enabled 改名为 disabled 即可停用，改回即可恢复。请在实际使用者接手前停用虚构档案。勿提交 run 目录或设备密钥。
 
 长按首页语音按钮说话，松开后等候；普通对话回复显示后 3 秒自动返回首页，再说下一句。三分钟内可用“后来呢”继续同一话题。示例提问包括“今天去哪里好”“我年轻时在哪工作”“后来呢”“我老伴叫什么”“我有什么爱好”。摔倒日期固定为 2026-12-18，只有板上当地日期为 2026-12-19 才会用“昨天”作出提醒。明确说“去中心医院”仍走导航。这里使用话题规则和图谱事实生成回复，不自动写入新经历。未命中的说法仍可能进入原有在线地点提取。
+
+
+## 跌倒与 SOS 家属告警
+
+CareStar 复用 hardware/guardian 下的 common.py、integration.py、safety.py、storage.py。松果 CAM 的已安装模块路径为 /root/guardianstar-merged/hardware/guardian，也可以将 hardware 目录放在 CareStar 目录下。只启动 CareStar，不另起 board_main。没有配置时，程序记录“设备告警未启用”并继续运行其他功能。
+
+1. 云端运行软件目录中的 GuardianStar.Cloud，配置 DeviceId、DeviceToken、FamilyToken，两个令牌必须不同且分别至少 24 个字符。使用 HTTPS，反向代理需要支持 /updates 的 WebSocket 升级。当前服务实例只接受一个 DeviceId。
+2. 在 /maixapp/apps/carestar 下将 alerts.example.json 复制为 run/alerts.json，文件权限设为 600。填写 HTTPS 服务根地址、相同的设备编号和 DeviceToken，不要在板上保存 FamilyToken。SOS 按键码默认 352，需按实板核对。重启 CareStar。
+3. Android 家属端在连接设置填入同一服务根地址、编号和 FamilyToken，保存并开启告警，允许通知。前台监护服务通过 WebSocket 收取事件，重新连接后从已保存的游标补收。若系统终止监护服务或关闭通知，不能保证实时弹出提醒。
+4. IMU 上报疑似跌倒时，设备本地询问。15 秒内可通过原有语音入口说“我没事”取消，或说“救命”提前上报。恢复姿态并走动 5 步也可取消等待。超时仍未取消将发送疑似跌倒告警。SOS 键长按 2 秒直接上报。普通聊天和演示图谱中的摔倒记忆不触发通知。
+5. 设备将事件先写入 run/alerts.sqlite3，再向 /v1/devices/{id}/sync 发送。只附加 30 秒内有效的 GPS 定位，不使用导航模拟坐标。该上报器不上传音频、照片或聊天记录。手动保护本地队列和云端状态文件，其中含敏感信息。网络恢复后重发未签收事件，云端按 event_id 去重。云端接收成功和家属响应分开处理，家属点击“确认已响应”后，云端发布 alert_ack，设备在下一轮同步时解除对应提醒。
+6. 在仓库根目录用 Python 3.11+ 和 .NET 10 SDK 运行 python -m software.tests.alert_smoke。仅连接临时本机服务，使用随机令牌和独立数据库。该测试加载家属端的 AlertStream 与 AlertText，不需要实机。上板后用受控模拟信号验证实际 IMU 方向、按键码、语音响应时间、断网补发、Android 通知权限和确认回传，勿让真人模拟摔倒。

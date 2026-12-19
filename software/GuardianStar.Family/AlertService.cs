@@ -1,4 +1,3 @@
-using System.Net.WebSockets;
 using System.Text.Json;
 using Android.App;
 using Android.Content;
@@ -33,7 +32,9 @@ public sealed class AlertService : Service
     private Notification Notification(string channel, string title, string message, string? alertId = null)
     {
         var open = new Intent(this, typeof(MainActivity)).PutExtra("event_id", alertId);
-        var tap = PendingIntent.GetActivity(this, alertId?.GetHashCode() ?? 0, open,
+        if (alertId is not null)
+            open.SetAction("org.guardianstar.family.OPEN." + alertId);
+        var tap = PendingIntent.GetActivity(this, 0, open,
             PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
         return new Notification.Builder(this, channel)
             .SetContentTitle(title).SetContentText(message).SetSmallIcon(Android.Resource.Drawable.IcDialogAlert)
@@ -43,12 +44,17 @@ public sealed class AlertService : Service
     private void Notify(TimelineItem item)
     {
         var data = item.Event.Data;
+        var manager = (NotificationManager)GetSystemService(NotificationService)!;
+        if (item.Event.Kind == "alert_ack" && data.TryGetProperty("alert_id", out var id)
+            && id.ValueKind == JsonValueKind.String)
+        {
+            manager.Cancel(id.GetString(), 2);
+            return;
+        }
         if (item.Event.Kind == "alert" && item.AcknowledgedAtMs is null)
         {
-            var label = data.TryGetProperty("sensor_type", out var sensor) ? sensor.GetString() : "";
-            var text = label switch { "PHYSICAL_SOS" => "收到设备 SOS 求救", "FALL_DETECT" => "收到可能跌倒告警", _ => "收到设备安全事件" };
-            ((NotificationManager)GetSystemService(NotificationService)!).Notify(
-                item.Event.EventId.GetHashCode(), Notification(AlertChannel, "守护星安全告警", text, item.Event.EventId));
+            manager.Notify(item.Event.EventId, 2,
+                Notification(AlertChannel, "守护星安全告警", AlertText.Title(item.Event), item.Event.EventId));
         }
         else if (item.Event.Kind is "memoir" or "care" or "contact_message" or "contact_call")
         {
@@ -65,7 +71,6 @@ public sealed class AlertService : Service
     private async Task KeepWatching(CancellationToken token)
     {
         var preferences = Connection.Preferences(this);
-        var bytes = new byte[8192];
         while (!token.IsCancellationRequested)
         {
             try
@@ -76,16 +81,8 @@ public sealed class AlertService : Service
                 long cursor = preferences.GetLong(cursorKey, 0);
                 using var socket = api.Socket();
                 await socket.ConnectAsync(api.SocketEndpoint($"updates?after={cursor}"), token);
-                using var message = new MemoryStream();
-                while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
+                await foreach (var item in AlertStream.Read(socket, token))
                 {
-                    var fragment = await socket.ReceiveAsync(bytes.AsMemory(), token);
-                    if (fragment.MessageType == WebSocketMessageType.Close) break;
-                    message.Write(bytes, 0, fragment.Count);
-                    if (message.Length > 10_000_000) throw new InvalidDataException("Event too large");
-                    if (!fragment.EndOfMessage) continue;
-                    var item = JsonSerializer.Deserialize<TimelineItem>(message.ToArray(), Wire.Json)!;
-                    message.SetLength(0);
                     Notify(item);
                     preferences.Edit()!.PutLong(cursorKey, item.Cursor)!.Apply();
                 }

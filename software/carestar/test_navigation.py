@@ -11,6 +11,7 @@ class VoiceNavigationTests(unittest.TestCase):
     def setUp(self):
         ui = self.ui = app.CareStarUI.__new__(app.CareStarUI)
         ui.mode = "result"
+        ui._chat_active = False
         ui._voice_lock = threading.Lock()
         ui._voice_q = []
         ui._nav_trace = None
