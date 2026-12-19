@@ -39,6 +39,20 @@ import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+DEBUG = os.environ.get("CARESTAR_DEBUG", "") == "1"
+
+
+def _dbg(*args):
+    """实时调试日志：仅 CARESTAR_DEBUG=1 时输出到终端"""
+    if DEBUG:
+        print("[%s]" % _time.strftime("%H:%M:%S"), *args, flush=True)
+
+
+# 台阶识别（vision1.39Mv5.1.onnx）：步行导航时每 10 秒调用一次
+STAIRS_MODEL = os.path.join(HERE, "assets", "vision1.39Mv5.1.onnx")
+STAIRS_INTERVAL = 10.0
+STAIRS_INPUT_W, STAIRS_INPUT_H = 1280, 720
+
 try:
     from maix import app as mapp
     from maix import display, touchscreen
@@ -85,8 +99,10 @@ def _start_sensevoice_preload():
             c.start()
             if c.is_ready(block=True) is not False:
                 ASR_CLIENT = c
-        except Exception:
+            _dbg("ASR ready" if ASR_CLIENT is not None else "ASR not ready")
+        except Exception as e:
             ASR_CLIENT = None
+            _dbg("ASR load failed:", repr(e))
         finally:
             ASR_READY_EVENT.set()
 
@@ -924,8 +940,10 @@ class TTS:
             except Exception:
                 pass
             self._ready = True
-        except Exception:
+            _dbg("TTS ready")
+        except Exception as e:
             self._ready = False
+            _dbg("TTS load failed:", repr(e))
         while True:
             if not self._ready:
                 _time.sleep(0.1)
@@ -1308,6 +1326,7 @@ class VoiceSession(threading.Thread):
         self._find_and_post(key, said)
 
     def _find_and_post(self, key, said):
+        _dbg("find_and_post chat=%s said=%r" % (self.chat, said))
         if self.stop_flag.is_set():
             return
         if self.chat:
@@ -2078,7 +2097,12 @@ class CareStarUI:
         self._nav_chat_prompt = None
         self._nav_chat_said = None
         self._nav_chat_reply = None
+        self._nav_chat_hide_at = None
         self._auto_home_at = None
+        # 台阶识别（vision1.39Mv5.1.onnx）
+        self._stairs_session = None
+        self._stairs_busy = False
+        self._stairs_last_t = 0.0
 
         self._build()
 
@@ -2366,16 +2390,21 @@ class CareStarUI:
             except Exception:
                 pass
         now = _time.time()
+        # 「与您聊」文字显示 5 秒后自动消失
+        if self._nav_chat_hide_at is not None and now >= self._nav_chat_hide_at:
+            self._clear_chat_overlay()
         # 到达目的地后自动退出导航返回首页
         if (self.mode == "nav" and self._arrived and self._auto_exit_at is not None
                 and now >= self._auto_exit_at):
             self._auto_exit_at = None
+            _dbg("auto exit nav -> home")
             self._go_home()
             return
         # 「与您聊」按钮长按 1.2 秒启动语音对话
         if self._chat_press_start is not None and self.mode in ("nav", "bus"):
             if now - self._chat_press_start >= 1.2:
                 self._chat_press_start = None
+                _dbg("chat long-press")
                 self._start_chat()
         # 「与您聊」：通过触摸代理检测松手（按钮隐藏/事件丢失时也能结束录音）
         if self._chat_active and self._ts is not None and hasattr(self._ts, "pressed"):
@@ -2388,6 +2417,7 @@ class CareStarUI:
         if (self.mode == "result" and self._auto_home_at is not None
                 and now >= self._auto_home_at):
             self._auto_home_at = None
+            _dbg("auto home after result")
             self._go_home()
             return
         # 长按检测：首页「今天想去哪儿？」长按 3 秒自动查找地点；
@@ -2397,18 +2427,22 @@ class CareStarUI:
             if now - self._press_start >= need:
                 self._press_start = None
                 if self.mode == "home":
+                    _dbg("long-press home -> listen")
                     self._start_voice_listen()
                 elif self.mode in ("nav", "bus"):
                     if not self._chat_active:
+                        _dbg("long-press screen -> skip step")
                         self._screen_latched = True
                         self._skip_step()
                 elif self.mode == "result":
+                    _dbg("long-press result -> home")
                     self._go_home()
         # 长按右侧地点卡片 3 秒：以该卡片地点名为关键词查高德
         if self._card_press is not None and self.mode == "home":
             idx, t0 = self._card_press
             if now - t0 >= 3.0:
                 self._card_press = None
+                _dbg("long-press card:", PLACES[idx]["name"])
                 self._start_place_search(PLACES[idx]["name"])
         # 桌面预览（无摄像头/无传感器）：模拟用户慢慢向右转，直到与目标方向对齐
         if self.mode == "nav":
@@ -2464,6 +2498,7 @@ class CareStarUI:
         """「与您聊」松手：结束录音进入转写（导航页不显示状态文字）"""
         if not self._chat_active:
             return
+        _dbg("chat release -> finish")
         v = self._voice
         if v is not None:
             try:
@@ -2475,6 +2510,7 @@ class CareStarUI:
         """松手：立即把「正在聆听」改为「请稍候」，并让语音会话尽快结束录音进入转写"""
         if self.mode != "listening":
             return
+        _dbg("release -> finish listening")
         if self.txt_prompt.get_text() != "请稍候":
             self.txt_prompt.set_text("请稍候")
         v = self._voice
@@ -2547,11 +2583,13 @@ class CareStarUI:
     def _on_chat_btn_press(self, info):
         if self.mode not in ("nav", "bus") or self._chat_active:
             return
+        _dbg("chat btn press mode=", self.mode)
         self._chat_btn_pressed = info
         self._chat_press_start = _time.time()
         self._paint_chat_btn(info, True)
 
     def _on_chat_btn_release(self, info):
+        _dbg("chat btn release")
         if self._chat_btn_pressed is info:
             self._chat_btn_pressed = None
             self._chat_press_start = None
@@ -2579,6 +2617,7 @@ class CareStarUI:
                 self._nav_chat_bg.add_flag(lv.OBJ_FLAG.HIDDEN)
             except Exception:
                 pass
+        self._nav_chat_hide_at = None
 
     def _start_chat(self):
         """长按「与您聊」：不覆盖页面；步行导航直接显示文字，公交/地铁仅语音播报"""
@@ -2594,6 +2633,7 @@ class CareStarUI:
             self._chat_source = "transit"
         else:
             self._chat_source = "nav"
+        _dbg("chat start source=", self._chat_source)
         self._chat_active = True
         self._chat_busy = True
         self._press_start = None
@@ -2639,6 +2679,7 @@ class CareStarUI:
         if self.mode != "home":
             return
         self._clear_chat_page()
+        _dbg("start voice listen")
         self.mode = "listening"
         self._pulse_t = _time.time()
         self._pending_places = None
@@ -2721,6 +2762,7 @@ class CareStarUI:
 
     # ---- 返回首页，清理所有中间页面 ----
     def _go_home(self):
+        _dbg("go_home from mode=", self.mode)
         self._session_id = None
         self._nav_trace = None
         if self._voice is not None:
@@ -2777,6 +2819,7 @@ class CareStarUI:
         self._places_texts = []
 
     def _show_places(self, places):
+        _dbg("show_places n=", len(places))
         self.mode = "places"
         self._auto_home_at = None
         self._clear_places_page()
@@ -2840,6 +2883,7 @@ class CareStarUI:
     def _on_place_click(self, idx):
         if self.mode != "places":
             return
+        _dbg("place click idx=", idx)
         self._navigate_to(idx)
 
     # ---- 步行导航页 ----
@@ -2942,6 +2986,8 @@ class CareStarUI:
         self._bus_demo_done = False
         self._last_progress = 0.0
         self._spoken_key = None
+        self._stairs_last_t = 0.0
+        self._stairs_busy = False
         self._clear_bus_page()
 
     # ---- 闪光灯（启用摄像头时可用，右上角按钮） ----
@@ -2993,6 +3039,7 @@ class CareStarUI:
     # ---- TTS 播报 ----
     @staticmethod
     def _speak(text, private=False):
+        _dbg("speak:", text)
         if TTS_DEV is not None and text:
             try:
                 TTS_DEV.say(text)
@@ -3028,6 +3075,7 @@ class CareStarUI:
     def _on_arrived(self):
         """到达目的地：提示左/右侧，并准备自动退出导航"""
         self._arrived = True
+        _dbg("arrived:", self._arrival_message())
         if self._auto_exit_at is None:
             self._auto_exit_at = _time.time() + 6.0
         self._update_nav_ui()
@@ -3103,6 +3151,7 @@ class CareStarUI:
         key = (line, st.get("from"), st.get("to"), st.get("via_num"))
         if self._transit_page is not None and self._transit_key == key:
             return
+        _dbg("show_transit", line, st.get("from"), "->", st.get("to"))
         # 关闭摄像头与闪光灯
         self._clear_transit_page()
         self._clear_chat_overlay()
@@ -3207,6 +3256,7 @@ class CareStarUI:
             return
         idx = max(0, min(idx, len(places) - 1))
         place = places[idx]
+        _dbg("navigate_to", place.get("name"))
         self.selected_place = place
         self.mode = "nav"
         self._clear_places_page()
@@ -3440,6 +3490,7 @@ class CareStarUI:
         self._last_progress = 0.0
         self._auto_exit_at = None
         self._auto_home_at = None
+        self._stairs_last_t = 0.0
         self._dest = None
         try:
             loc = (place.get("location") or "").split(",")
@@ -3787,6 +3838,44 @@ class CareStarUI:
                 self._press_start = None
                 self._screen_latched = False
 
+    def _run_stairs_detect(self, rgb):
+        """后台运行台阶识别模型，识别到台阶（terrain>0）时复用障碍物提醒"""
+        if self._stairs_busy or not os.path.isfile(STAIRS_MODEL):
+            return
+        self._stairs_busy = True
+        frame = rgb.copy()
+        threading.Thread(target=self._stairs_worker, args=(frame,), daemon=True).start()
+
+    def _stairs_worker(self, rgb):
+        try:
+            import numpy as np
+            try:
+                import cv2
+                img = cv2.resize(rgb, (STAIRS_INPUT_W, STAIRS_INPUT_H),
+                                 interpolation=cv2.INTER_LINEAR)
+            except Exception:
+                from PIL import Image
+                img = np.asarray(Image.fromarray(rgb).resize(
+                    (STAIRS_INPUT_W, STAIRS_INPUT_H), Image.BILINEAR))
+            import onnxruntime as ort
+            if self._stairs_session is None:
+                so = ort.SessionOptions()
+                so.intra_op_num_threads = 2
+                so.log_severity_level = 3
+                self._stairs_session = ort.InferenceSession(
+                    STAIRS_MODEL, sess_options=so, providers=["CPUExecutionProvider"])
+                _dbg("stairs model loaded")
+            t0 = _time.time()
+            out = self._stairs_session.run(None, {"image": img[None, :, :, :]})
+            terrain = int(out[1][0]) if len(out) > 1 and len(out[1]) else 0
+            _dbg("stairs detect terrain=%d cost=%.2fs" % (terrain, _time.time() - t0))
+            if terrain > 0:
+                self._post_voice({"type": "obstacle", "kind": "steps", "terrain": terrain})
+        except Exception as e:
+            _dbg("stairs detect error:", repr(e))
+        finally:
+            self._stairs_busy = False
+
     def nav_step(self):
         """设备端导航循环：摄像头实时画面 + 光流估算转向 + 指南针 UI + 触摸（滑动调朝向/长按跳过）"""
         if self._nav_page is None:
@@ -3823,11 +3912,13 @@ class CareStarUI:
             im = self._cam.read()
         except Exception:
             im = None
+        frame_rgb = None
         if im is not None:
             try:
                 import numpy as np
                 raw = im.to_bytes()
                 rgb = np.frombuffer(raw, dtype=np.uint8).reshape(H, W, 3)
+                frame_rgb = rgb
                 r = rgb[:, :, 0].astype(np.uint16)
                 g = rgb[:, :, 1].astype(np.uint16)
                 b = rgb[:, :, 2].astype(np.uint16)
@@ -3844,6 +3935,11 @@ class CareStarUI:
             except Exception:
                 pass
         now = _time.time()
+        # 台阶识别：步行导航时每 10 秒调用一次 ONNX 模型（后台线程，不阻塞界面）
+        if (frame_rgb is not None and not self._arrived
+                and now - self._stairs_last_t >= STAIRS_INTERVAL and not self._stairs_busy):
+            self._stairs_last_t = now
+            self._run_stairs_detect(frame_rgb)
         # 障碍物检测：约每 0.8 秒保存一帧 JPEG 供 MiniCPM-o 5 分析
         if im is not None and now - self._obs_frame_t > 0.8:
             try:
@@ -3915,6 +4011,7 @@ class CareStarUI:
         """公交站台信息页：站名 + 经过线路 + 开往方向 + 参考到站时间"""
         if self.mode != "nav":
             return
+        _dbg("show_bus", stop.get("name"))
         self.mode = "bus"
         self._clear_places_page()
         self._clear_bus_page()
@@ -4042,6 +4139,16 @@ class CareStarUI:
             if "trace" in m and m["trace"] != self._nav_trace:
                 continue
             t = m.get("type")
+            if t in ("text", "reply", "error"):
+                _dbg("voice %s: %r" % (t, m.get("text", "")))
+            elif t == "places":
+                _dbg("voice places: n=%d %r" % (len(m.get("places") or []), m.get("text", "")))
+            elif t == "obstacle":
+                _dbg("voice obstacle:", m.get("kind"), m.get("distance_cm"), m.get("terrain"))
+            elif t == "bus":
+                _dbg("voice bus stop:", (m.get("stop") or {}).get("name"))
+            else:
+                _dbg("voice:", t)
             if t == "call":
                 self._bus.publish(m["call"])
             elif t == "text":
@@ -4107,6 +4214,7 @@ class CareStarUI:
                             rtext = reply if len(reply) <= 60 else reply[:60] + "…"
                             self._nav_chat_reply.set_text(wrap_text(rtext, 20))
                             self._nav_chat_reply.set_visible(True)
+                        self._nav_chat_hide_at = _time.time() + 5.0
                     self._chat_busy = False
                     self._chat_active = False
                     self._press_start = None
@@ -4167,6 +4275,7 @@ class CareStarUI:
                         if self._nav_chat_reply is not None:
                             self._nav_chat_reply.set_text(wrap_text(m.get("text", ""), 20))
                             self._nav_chat_reply.set_visible(True)
+                        self._nav_chat_hide_at = _time.time() + 5.0
                     self._chat_busy = False
                     self._chat_active = False
                     self._press_start = None
