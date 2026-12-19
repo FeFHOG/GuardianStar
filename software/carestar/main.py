@@ -2461,15 +2461,9 @@ class CareStarUI:
             self._finish_chat_listening()
 
     def _finish_chat_listening(self):
-        """「与您聊」松手：立即切到「请稍候」并结束录音"""
+        """「与您聊」松手：结束录音进入转写（导航页不显示状态文字）"""
         if not self._chat_active:
             return
-        if self._chat_source == "nav" and self._nav_chat_prompt is not None:
-            try:
-                if self._nav_chat_prompt.get_text() in ("请说", "正在连接"):
-                    self._nav_chat_prompt.set_text("请稍候")
-            except Exception:
-                pass
         v = self._voice
         if v is not None:
             try:
@@ -2607,18 +2601,6 @@ class CareStarUI:
         self._pulse_t = _time.time()
         self._chat_touch_down = bool(getattr(self._ts, "pressed", False)) if self._ts is not None else False
         self._clear_chat_overlay()
-        if self._chat_source == "nav":
-            if self._nav_chat_bg is not None:
-                try:
-                    self._nav_chat_bg.remove_flag(lv.OBJ_FLAG.HIDDEN)
-                except Exception:
-                    pass
-            if self._nav_chat_prompt is not None:
-                try:
-                    self._nav_chat_prompt.set_text("正在连接")
-                    self._nav_chat_prompt.set_visible(True)
-                except Exception:
-                    pass
         with self._voice_lock:
             self._voice_q.clear()
         if self._voice is not None:
@@ -2656,6 +2638,7 @@ class CareStarUI:
     def _start_voice_listen(self):
         if self.mode != "home":
             return
+        self._clear_chat_page()
         self.mode = "listening"
         self._pulse_t = _time.time()
         self._pending_places = None
@@ -2693,6 +2676,7 @@ class CareStarUI:
     def _start_place_search(self, keyword):
         if self.mode != "home":
             return
+        self._clear_chat_page()
         self.mode = "searching"
         self._pulse_t = _time.time()
         self._pending_places = None
@@ -2797,6 +2781,7 @@ class CareStarUI:
         self._auto_home_at = None
         self._clear_places_page()
         self._clear_nav_page()
+        self._clear_chat_page()
         self.txt_said.set_visible(False)
         self.txt_reply.set_visible(False)
         self.txt_prompt.set_visible(False)
@@ -3430,10 +3415,7 @@ class CareStarUI:
             pass
         bg.add_flag(lv.OBJ_FLAG.HIDDEN)
         self._nav_chat_bg = bg
-        self._nav_chat_prompt = Text(page, f, "正在连接", "medium", 34, C_WHITE, 0, 0,
-                                     center=(320, 237), bg=0x000000)
-        self._nav_chat_prompt.set_visible(False)
-        self._nav_texts.append(self._nav_chat_prompt)
+        self._nav_chat_prompt = None
         self._nav_chat_said = Text(page, f, " ", "regular", 24, C_WHITE, 44, 154, bg=0x000000)
         self._nav_chat_said.set_visible(False)
         self._nav_texts.append(self._nav_chat_said)
@@ -4066,8 +4048,11 @@ class CareStarUI:
                 said = m.get("text", "")
                 if self._chat_active:
                     if self._chat_source == "nav":
-                        if self._nav_chat_prompt is not None:
-                            self._nav_chat_prompt.set_visible(False)
+                        if self._nav_chat_bg is not None:
+                            try:
+                                self._nav_chat_bg.remove_flag(lv.OBJ_FLAG.HIDDEN)
+                            except Exception:
+                                pass
                         if self._nav_chat_said is not None:
                             self._nav_chat_said.set_text(wrap_text(said, 22))
                             self._nav_chat_said.set_visible(True)
@@ -4086,16 +4071,10 @@ class CareStarUI:
                 # 语音服务已就绪：进入「请说」
                 if self.mode == "listening":
                     self.txt_prompt.set_text("请说")
-                elif (self._chat_active and self._chat_source == "nav"
-                      and self._nav_chat_prompt is not None):
-                    self._nav_chat_prompt.set_text("请说")
             elif t == "processing":
                 # 松手/静音收尾：进入转写与检索阶段
                 if self.mode == "listening":
                     self.txt_prompt.set_text("请稍候")
-                elif (self._chat_active and self._chat_source == "nav"
-                      and self._nav_chat_prompt is not None):
-                    self._nav_chat_prompt.set_text("请稍候")
             elif t == "places":
                 self._auto_home_at = None
                 if len(m["places"]) == 1:
@@ -4119,8 +4098,11 @@ class CareStarUI:
                 reply = m.get("text", "")
                 if self._chat_active:
                     if self._chat_source == "nav":
-                        if self._nav_chat_prompt is not None:
-                            self._nav_chat_prompt.set_visible(False)
+                        if self._nav_chat_bg is not None:
+                            try:
+                                self._nav_chat_bg.remove_flag(lv.OBJ_FLAG.HIDDEN)
+                            except Exception:
+                                pass
                         if self._nav_chat_reply is not None:
                             rtext = reply if len(reply) <= 60 else reply[:60] + "…"
                             self._nav_chat_reply.set_text(wrap_text(rtext, 20))
@@ -4136,8 +4118,7 @@ class CareStarUI:
                 self.ring_small.add_flag(lv.OBJ_FLAG.HIDDEN)
                 self.txt_reply.set_text(wrap_text(reply, 16))
                 self.txt_reply.set_visible(True)
-                self.txt_prompt.set_text("3秒后自动返回")
-                self.txt_prompt.set_visible(True)
+                self.txt_prompt.set_visible(False)
                 self._auto_home_at = _time.time() + 3.0
                 self._speak(reply, private=m.get("private", False))
             elif t == "bus":
@@ -4178,8 +4159,11 @@ class CareStarUI:
             elif t == "error":
                 if self._chat_active:
                     if self._chat_source == "nav":
-                        if self._nav_chat_prompt is not None:
-                            self._nav_chat_prompt.set_visible(False)
+                        if self._nav_chat_bg is not None:
+                            try:
+                                self._nav_chat_bg.remove_flag(lv.OBJ_FLAG.HIDDEN)
+                            except Exception:
+                                pass
                         if self._nav_chat_reply is not None:
                             self._nav_chat_reply.set_text(wrap_text(m.get("text", ""), 20))
                             self._nav_chat_reply.set_visible(True)
@@ -4192,14 +4176,13 @@ class CareStarUI:
                 self.mode = "result"
                 self.txt_said.set_text(wrap_text(m.get("text", ""), 13))
                 self.txt_said.set_visible(True)
-                self.txt_prompt.set_text("3秒后自动返回")
-                self.txt_prompt.set_visible(True)
-                self._auto_home_at = _time.time() + 3.0
-                self._speak(m.get("text", ""))
+                self.txt_prompt.set_visible(False)
                 try:
-                    self.ring_small.remove_flag(lv.OBJ_FLAG.HIDDEN)
+                    self.ring_small.add_flag(lv.OBJ_FLAG.HIDDEN)
                 except Exception:
                     pass
+                self._auto_home_at = _time.time() + 3.0
+                self._speak(m.get("text", ""))
 
     def cleanup(self):
         self.weather.stop()
