@@ -267,6 +267,31 @@ CHAT_SYSTEM_PROMPT = ("你是“守护星”，一位陪伴老人的温暖语音
                       "不要加括号、表情或语气说明，不超过40个字。记住老人告诉您的事情，并在后续对话中使用。")
 
 
+def _chat_system_prompt():
+    """带最近对话记忆的系统提示词（实时对话模型用）"""
+    hist = _load_chat_history()
+    lines = []
+    for h in hist[-8:]:
+        role = "老人" if h.get("role") == "user" else "守护星"
+        lines.append("%s：%s" % (role, h.get("text", "")))
+    prompt = CHAT_SYSTEM_PROMPT
+    if lines:
+        prompt += "\n以下是你们最近的对话记忆，请结合它回答：\n" + "\n".join(lines)
+    return prompt
+
+
+def _ev_text(ev):
+    """从实时服务事件中取文本（text / transcript / delta / payload.*）"""
+    vals = [ev.get("text"), ev.get("transcript"), ev.get("delta")]
+    p = ev.get("payload")
+    if isinstance(p, dict):
+        vals += [p.get("text"), p.get("transcript"), p.get("delta")]
+    for v in vals:
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return ""
+
+
 def _load_chat_history():
     try:
         with open(CHAT_MEMORY_FILE, "r", encoding="utf-8") as f:
@@ -298,14 +323,7 @@ def _chat_generate_reply(key, said):
     if reply:
         return reply
     if key:
-        hist = _load_chat_history()
-        lines = []
-        for h in hist[-8:]:
-            role = "老人" if h.get("role") == "user" else "守护星"
-            lines.append("%s：%s" % (role, h.get("text", "")))
-        prompt = CHAT_SYSTEM_PROMPT
-        if lines:
-            prompt += "\n以下是你们最近的对话记忆，请结合它回答：\n" + "\n".join(lines)
+        prompt = _chat_system_prompt()
         try:
             reply = call_v47(key, said, prompt)
         except Exception:
@@ -633,7 +651,9 @@ def amap_transit_plan(olng, olat, dlng, dlat, city):
                 "distance": s.get("distance") or "",
             })
         b = seg.get("bus") or {}
-        for bl in (b.get("buslines") or []):
+        buslines = b.get("buslines") or []
+        if buslines:
+            bl = buslines[0]   # 多个选项时直接选择第一辆可到达的车
             dep = bl.get("departure_stop") or {}
             arr = bl.get("arrival_stop") or {}
             line = (bl.get("name") or "").split("(")[0].strip()
@@ -928,8 +948,12 @@ class TTS:
         self._player = None
         self._ready = False
         self._last = None
+        self._last_at = 0.0
         self._worker = threading.Thread(target=self._loop, daemon=True)
         self._worker.start()
+
+    def is_ready(self):
+        return bool(self._ready)
 
     def _loop(self):
         try:
@@ -937,7 +961,7 @@ class TTS:
             self._engine = nn.MeloTTS(model="/root/models/melotts/melotts-zh.mud", speed=0.9, language="zh")
             self._player = audio.Player(sample_rate=44100)
             try:
-                self._player.volume(85)
+                self._player.volume(100)
             except Exception:
                 pass
             self._ready = True
@@ -959,6 +983,13 @@ class TTS:
             try:
                 pcm = self._engine.infer(_tts_normalize(text), output_pcm=True)
                 if pcm:
+                    try:
+                        import numpy as np
+                        a = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+                        a = np.clip(a * 2.2, -32768.0, 32767.0).astype("<i2")
+                        pcm = a.tobytes()
+                    except Exception:
+                        pass
                     self._player.play(pcm)
             except Exception:
                 pass
@@ -1358,11 +1389,286 @@ class VoiceSession(threading.Thread):
             return
         self.post({"type": "call", "call": erd.navigation_call(destination, said)})
 
+    def _chat_save_history(self, said, reply):
+        hist = _load_chat_history()
+        now = int(_time.time())
+        if said:
+            hist.append({"role": "user", "text": said, "ts": now})
+        if reply:
+            hist.append({"role": "assistant", "text": reply, "ts": now})
+        _save_chat_history(hist)
+
+    def _chat_fallback(self, pcm_bytes, key):
+        """实时对话不可用时回退：板载 SenseVoice 转写 + 对话回复"""
+        _dbg("chat realtime fallback")
+        said = ""
+        if len(pcm_bytes) >= 6400:
+            try:
+                if ASR_CLIENT is None and not ASR_READY_EVENT.is_set():
+                    _start_sensevoice_preload()
+                if ASR_READY_EVENT.wait(timeout=20.0) and ASR_CLIENT is not None:
+                    with ASR_LOCK:
+                        said = ASR_CLIENT.refer(audio_data=pcm_bytes).strip()
+            except Exception as e:
+                _dbg("chat fallback asr error:", repr(e))
+        if self.stop_flag.is_set():
+            return
+        if not said:
+            self.post({"type": "error", "text": "没有听清，请再说一次"})
+            return
+        self.post({"type": "text", "text": said})
+        reply = _chat_generate_reply(key, said)
+        if self.stop_flag.is_set():
+            return
+        self._chat_save_history(said, reply)
+        self.post({"type": "reply", "text": reply, "private": False, "chat": True})
+
+    def _run_chat_realtime(self, key):
+        """「与您聊」：MiniCPM-o-4.5-Realtime 实时语音对话（按住说话，松手返回文字并播报）"""
+        import numpy as np
+        from maix import audio
+        from websockets.sync.client import connect
+        t_start = _time.time()
+        _dbg("chat realtime start")
+        rec = None
+        try:
+            rec = audio.Recorder(sample_rate=16000, format=audio.Format.FMT_S16_LE,
+                                 channel=1, block=False)
+        except Exception as e:
+            _dbg("chat recorder error:", repr(e))
+        cap_buf = bytearray()
+        cap_lock = threading.Lock()
+        cap_done = threading.Event()
+
+        def _capture():
+            t0 = _time.time()
+            while not self.stop_flag.is_set() and _time.time() - t0 < 10.0:
+                pcm = None
+                try:
+                    pcm = rec.record() if rec is not None else None
+                except Exception:
+                    pcm = None
+                if pcm:
+                    with cap_lock:
+                        cap_buf.extend(bytes(pcm))
+                if self.release_flag.is_set():
+                    break
+                if not pcm:
+                    _time.sleep(0.01)
+            cap_done.set()
+
+        threading.Thread(target=_capture, daemon=True).start()
+
+        ws = None
+        reply_text = ""
+        user_text = ""
+        try:
+            header_name = "additional_headers"
+            try:
+                import websockets
+                if int(websockets.__version__.split(".")[0]) < 14:
+                    header_name = "extra_headers"
+            except Exception:
+                pass
+            ws = connect(REALTIME_URL, max_size=2 << 20, open_timeout=10,
+                         **{header_name: {"Authorization": "Bearer " + key}})
+
+            def recv(timeout=None):
+                try:
+                    raw = ws.recv(timeout=timeout) if timeout is not None else ws.recv()
+                except TimeoutError:
+                    return None
+                except Exception:
+                    return None
+                if isinstance(raw, bytes):
+                    return None
+                try:
+                    return json.loads(raw)
+                except Exception:
+                    return None
+
+            ready = False
+            deadline = _time.time() + 12
+            while _time.time() < deadline and not self.stop_flag.is_set():
+                ev = recv(timeout=0.3)
+                if ev is None:
+                    continue
+                t = ev.get("type")
+                if t in ("session.queue_done", "queue_done"):
+                    # 实时全双工模型要求系统提示词以训练前缀开头，否则会偏离对话分布
+                    payload = {"system_prompt": "You are a helpful assistant. " + _chat_system_prompt(),
+                               "config": {"tts_enabled": False, "max_tokens": 128, "temperature": 0.7}}
+                    ws.send(json.dumps({"type": "session.init", "payload": payload}, ensure_ascii=False))
+                elif t == "session.created":
+                    ready = True
+                    break
+                elif t == "error":
+                    _dbg("chat realtime init error:", ev)
+                    break
+            if not ready:
+                raise RuntimeError("realtime connect failed")
+            _dbg("chat realtime ready cost=%.2fs" % (_time.time() - t_start))
+
+            user_parts = []
+            reply_parts = []
+            state = {"done": False, "last_reply_t": _time.time()}
+
+            def handle(ev):
+                nonlocal user_text, reply_text
+                if not isinstance(ev, dict):
+                    return
+                t = ev.get("type", "")
+                if t == "response.output.delta" or t.startswith("response.output.delta/"):
+                    kind = ev.get("kind") if t == "response.output.delta" else t.split("/", 1)[1]
+                    if kind == "audio":
+                        return
+                    if kind == "listen":
+                        # listen 是一句话的边界：已收到回复后再次 listen 表示本轮结束
+                        txt = _ev_text(ev)
+                        if txt:
+                            user_parts.append(txt)
+                            user_text = "".join(user_parts).strip()
+                        elif reply_text:
+                            state["done"] = True
+                            _dbg("chat realtime listen boundary")
+                    elif kind == "text":
+                        txt = ev.get("text") if isinstance(ev.get("text"), str) else ev.get("delta", "")
+                        if isinstance(txt, str) and txt:
+                            reply_parts.append(txt)
+                            reply_text = "".join(reply_parts).strip()
+                            state["last_reply_t"] = _time.time()
+                            _dbg("chat rt text:", txt)
+                            if ev.get("end_of_turn"):
+                                state["done"] = True
+                elif t in ("response.listen", "input_audio_transcription.completed",
+                           "conversation.item.input_audio_transcription.completed",
+                           "transcription.completed", "user.transcript"):
+                    txt = _ev_text(ev)
+                    if txt:
+                        user_parts.append(txt)
+                        user_text = "".join(user_parts).strip()
+                elif t in ("response.output_text.delta", "response.output_text.done",
+                           "response.text.done", "assistant.transcript"):
+                    txt = ev.get("text") if isinstance(ev.get("text"), str) else ev.get("delta", "")
+                    if isinstance(txt, str) and txt:
+                        reply_parts.append(txt)
+                        reply_text = "".join(reply_parts).strip()
+                        state["last_reply_t"] = _time.time()
+                elif t == "response.done":
+                    state["done"] = True
+                elif t == "error":
+                    _dbg("chat realtime event error:", ev)
+
+            def drain(timeout=0.001):
+                while True:
+                    ev = recv(timeout=timeout)
+                    if ev is None:
+                        break
+                    handle(ev)
+
+            unit_bytes = 16000 * 2
+            silence_b64 = base64.b64encode(np.zeros(16000, dtype="<f4").tobytes()).decode("ascii")
+
+            def send_unit(pcm16):
+                arr = np.frombuffer(pcm16, dtype="<i2").astype("<f4") / 32768.0
+                if len(arr) < 16000:
+                    arr = np.concatenate([arr, np.zeros(16000 - len(arr), dtype="<f4")])
+                ws.send(json.dumps({"type": "input.append", "input": {
+                    "audio": base64.b64encode(arr[:16000].astype("<f4").tobytes()).decode("ascii"),
+                }}))
+
+            # 先发 1 个静音 unit，让全双工模型进入聆听状态后再发送用户语音
+            ws.send(json.dumps({"type": "input.append", "input": {"audio": silence_b64}}))
+            last_send_t = _time.time()
+            send_pos = 0
+            while not self.stop_flag.is_set():
+                now = _time.time()
+                chunk = None
+                with cap_lock:
+                    avail = len(cap_buf) - send_pos
+                    if now - last_send_t >= 0.35:
+                        if avail >= unit_bytes:
+                            chunk = bytes(cap_buf[send_pos:send_pos + unit_bytes])
+                            send_pos += unit_bytes
+                        elif cap_done.is_set() and avail > 0:
+                            chunk = bytes(cap_buf[send_pos:])
+                            send_pos += avail
+                if chunk:
+                    send_unit(chunk)
+                    last_send_t = _time.time()
+                    drain(0.001)
+                    continue
+                if cap_done.is_set() and send_pos >= len(cap_buf):
+                    break
+                drain(0.03)
+            if self.stop_flag.is_set():
+                return
+            # 全双工协议：松手后仍需持续发送静音 unit，模型才会生成回复并回到 listen
+            t_send_done = _time.time()
+            next_sil = t_send_done + 0.35
+            deadline = t_send_done + 16.0
+            while _time.time() < deadline and not self.stop_flag.is_set():
+                now = _time.time()
+                if now >= next_sil:
+                    ws.send(json.dumps({"type": "input.append", "input": {"audio": silence_b64}}))
+                    next_sil = now + 0.5
+                ev = recv(timeout=0.08)
+                if ev is not None:
+                    handle(ev)
+                if state["done"]:
+                    break
+                if reply_text and _time.time() - state["last_reply_t"] > 2.5:
+                    break
+                if not reply_text and _time.time() - t_send_done > 10.0:
+                    break
+            _dbg("chat realtime result user=%r reply=%r wait=%.2fs total=%.2fs" % (
+                user_text, reply_text, _time.time() - t_send_done, _time.time() - t_start))
+            if not reply_text:
+                raise RuntimeError("empty reply")
+            if user_text:
+                self.post({"type": "text", "text": user_text})
+            self._chat_save_history(user_text, reply_text)
+            self.post({"type": "reply", "text": reply_text, "private": False, "chat": True})
+        except Exception as e:
+            _dbg("chat realtime failed:", repr(e))
+            try:
+                if ws is not None:
+                    ws.close()
+            except Exception:
+                pass
+            if self.stop_flag.is_set():
+                return
+            t_wait = _time.time()
+            while not cap_done.is_set() and _time.time() - t_wait < 11.0 and not self.stop_flag.is_set():
+                _time.sleep(0.05)
+            with cap_lock:
+                pcm_all = bytes(cap_buf)
+            self._chat_fallback(pcm_all, key)
+            return
+        finally:
+            try:
+                if ws is not None:
+                    try:
+                        ws.send(json.dumps({"type": "session.close", "reason": "user_stop"}))
+                    except Exception:
+                        pass
+                    ws.close()
+            except Exception:
+                pass
+            try:
+                if rec is not None:
+                    rec.finish()
+            except Exception:
+                pass
+
     # ---- 板端真实录音 + 实时转写 ----
     def _run_device(self, key):
         import numpy as np
         from maix import audio
         local = os.path.isfile(LOCAL_ASR)
+        if self.chat and key:
+            self._run_chat_realtime(key)
+            return
         if not local:
             from websockets.sync.client import connect
 
@@ -1388,9 +1694,6 @@ class VoiceSession(threading.Thread):
                 x = np.interp(np.linspace(0, len(x) - 1, m), np.arange(len(x)), x)
             test_pcm = (np.clip(x, -1, 1) * 32767).astype("<i2").tobytes()
         try:
-            if test_pcm is None:
-                recorder = audio.Recorder(sample_rate=16000, format=audio.Format.FMT_S16_LE,
-                                          channel=1, block=False)
             if local:
                 # 使用启动时后台预加载的 SenseVoice；未就绪时界面保持「正在连接」
                 if ASR_CLIENT is None and not ASR_READY_EVENT.is_set():
@@ -1414,6 +1717,9 @@ class VoiceSession(threading.Thread):
                     return
                 # 模型就绪：界面由「正在连接」切到「请说」
                 self.post({"type": "ready"})
+                if test_pcm is None:
+                    recorder = audio.Recorder(sample_rate=16000, format=audio.Format.FMT_S16_LE,
+                                              channel=1, block=False)
                 buf = bytearray()
                 deadline = _time.monotonic() + 10
                 if test_pcm is not None:
@@ -1496,6 +1802,9 @@ class VoiceSession(threading.Thread):
                 return
             # 已连上语音服务：界面由「正在连接」切到「请说」
             self.post({"type": "ready"})
+            if test_pcm is None:
+                recorder = audio.Recorder(sample_rate=16000, format=audio.Format.FMT_S16_LE,
+                                          channel=1, block=False)
 
             # 2) 录音 + 能量 VAD，每秒发送一个 Unit（16k float32）
             unit_samples = 16000
@@ -1717,6 +2026,7 @@ def lunar_text(d):
 class Weather:
     def __init__(self):
         self.desc, self.temp = WEATHER_FALLBACK
+        self.updated = False
         self._stop = False
 
     def start(self):
@@ -1734,6 +2044,7 @@ class Weather:
                 desc = WMO_TEXT.get(code, "晴")
                 temp = int(round(float(cur["temperature_2m"])))
                 self.desc, self.temp = desc, temp
+                self.updated = True
             except Exception:
                 pass
             for _ in range(WEATHER_REFRESH_SEC):
@@ -2045,6 +2356,12 @@ class CareStarUI:
         self._press_start = None
         self._card_press = None
         self._ring_fixed = False
+        self._card_hold_idx = None
+        self._card_ring_canvas = None
+        self._card_ring_buf = None
+        self._ring_mask = None
+        self._ring_ang = None
+        self.txt_card_hint = None
 
         # 触摸状态（导航/公交页：左右滑动调朝向；长按由 LVGL 事件 + _on_pulse 触发）
         self._ts = None
@@ -2189,6 +2506,22 @@ class CareStarUI:
         # 右侧地点卡片列
         self._build_column()
 
+        # 长按右侧地点卡片时的左侧圆环倒计时 + 提示
+        self._card_ring_buf = bytearray(130 * 130 * 2)
+        self._keep.append(self._card_ring_buf)
+        cr = lv.canvas(scr)
+        cr.set_buffer(self._card_ring_buf, 130, 130, lv.COLOR_FORMAT.RGB565)
+        cr.set_pos(70, 160)
+        try:
+            cr.remove_flag(lv.OBJ_FLAG.CLICKABLE)
+            cr.remove_flag(lv.OBJ_FLAG.SCROLLABLE)
+        except Exception:
+            pass
+        cr.add_flag(lv.OBJ_FLAG.HIDDEN)
+        self._card_ring_canvas = cr
+        self.txt_card_hint = Text(scr, f, "准备为您带路", "medium", 34, C_WHITE, 225, 205)
+        self.txt_card_hint.set_visible(False)
+
         # 聆听结果文本（顶部：用户说的话；下方：V-4.7 的回答）
         self.txt_said = Text(scr, f, " ", "regular", 38, C_WHITE, 40, 62)
         self.txt_reply = Text(scr, f, " ", "regular", 30, C_AMBER, 40, 204)
@@ -2254,6 +2587,7 @@ class CareStarUI:
         self.col = col
         self.cards = []
         self.pills = []
+        self.card_imgs = []
         self.card_y = [0] * len(PLACES)
         for i, place in enumerate(PLACES):
             card = lv.obj(col)
@@ -2280,6 +2614,7 @@ class CareStarUI:
                 cv.remove_flag(lv.OBJ_FLAG.SCROLLABLE)
             except Exception:
                 pass
+            self.card_imgs.append(cv)
             card.add_event_cb(lambda e, idx=i: self._on_card_click(idx), lv.EVENT.CLICKED, None)
             card.add_event_cb(lambda e, idx=i: self._on_card_press_start(idx), lv.EVENT.PRESSED, None)
             card.add_event_cb(self._on_card_press_end, lv.EVENT.RELEASED, None)
@@ -2344,10 +2679,114 @@ class CareStarUI:
         self.last_user = _time.time()
 
     def _on_card_press_start(self, idx):
+        if self.mode != "home":
+            return
+        self.last_user = _time.time()
         self._card_press = (idx, _time.time())
+        self._card_hold_show(idx, 0.0)
 
     def _on_card_press_end(self, e=None):
-        self._card_press = None
+        if self._card_press is not None or self._card_hold_idx is not None:
+            self._card_press = None
+            self._card_hold_reset()
+
+    def _init_countdown_ring(self):
+        if self._ring_mask is not None:
+            return
+        import numpy as np
+        size = 130
+        yy, xx = np.mgrid[0:size, 0:size]
+        dx = xx - (size - 1) / 2.0
+        dy = yy - (size - 1) / 2.0
+        rr = np.sqrt(dx * dx + dy * dy)
+        self._ring_mask = (rr >= 48) & (rr <= 60)
+        self._ring_ang = (np.arctan2(dx, -dy) + 2 * math.pi) % (2 * math.pi)
+
+    def _draw_countdown_ring(self, frac):
+        try:
+            if self._card_ring_canvas is None or self._card_ring_buf is None:
+                return
+            self._init_countdown_ring()
+            import numpy as np
+            arr = np.zeros((130, 130), dtype=np.uint16)
+            arr[self._ring_mask] = 0x2104
+            f = max(0.0, min(1.0, frac))
+            arc = self._ring_mask & (self._ring_ang <= f * 2 * math.pi)
+            arr[arc] = 0x045F   # #0088FF
+            self._card_ring_buf[:] = arr.astype("<u2").tobytes()
+            self._card_ring_canvas.invalidate()
+        except Exception:
+            pass
+
+    def _card_hold_show(self, idx, elapsed=0.0):
+        if self._card_hold_idx is None:
+            self._card_hold_idx = idx
+            for w in (self.txt_wu.widget, self.txt_temp.widget, self.txt_unit.widget,
+                      self.txt_lunar.widget, self.txt_time.widget, self.txt_prompt.widget):
+                try:
+                    w.add_flag(lv.OBJ_FLAG.HIDDEN)
+                except Exception:
+                    pass
+            try:
+                self.ring_small.add_flag(lv.OBJ_FLAG.HIDDEN)
+            except Exception:
+                pass
+            for i, img in enumerate(self.card_imgs):
+                if i != idx:
+                    try:
+                        img.add_flag(lv.OBJ_FLAG.HIDDEN)
+                    except Exception:
+                        pass
+            for i, pill in enumerate(self.pills):
+                if i != idx:
+                    try:
+                        pill.add_flag(lv.OBJ_FLAG.HIDDEN)
+                    except Exception:
+                        pass
+            if self._card_ring_canvas is not None:
+                try:
+                    self._card_ring_canvas.remove_flag(lv.OBJ_FLAG.HIDDEN)
+                except Exception:
+                    pass
+            if self.txt_card_hint is not None:
+                self.txt_card_hint.set_visible(True)
+        self._draw_countdown_ring(elapsed / 3.0)
+
+    def _card_hold_reset(self):
+        if self._card_hold_idx is None:
+            return
+        self._card_hold_idx = None
+        for w in (self.txt_wu.widget, self.txt_temp.widget, self.txt_unit.widget,
+                  self.txt_lunar.widget, self.txt_time.widget, self.txt_prompt.widget):
+            try:
+                w.remove_flag(lv.OBJ_FLAG.HIDDEN)
+            except Exception:
+                pass
+        try:
+            self.ring_small.remove_flag(lv.OBJ_FLAG.HIDDEN)
+        except Exception:
+            pass
+        for img in self.card_imgs:
+            try:
+                img.remove_flag(lv.OBJ_FLAG.HIDDEN)
+            except Exception:
+                pass
+        for pill in self.pills:
+            try:
+                pill.remove_flag(lv.OBJ_FLAG.HIDDEN)
+            except Exception:
+                pass
+        try:
+            self._select(self.selected, scroll=False, anim=False)
+        except Exception:
+            pass
+        if self._card_ring_canvas is not None:
+            try:
+                self._card_ring_canvas.add_flag(lv.OBJ_FLAG.HIDDEN)
+            except Exception:
+                pass
+        if self.txt_card_hint is not None:
+            self.txt_card_hint.set_visible(False)
 
     # ---- 定时器 ----
     def _on_tick(self, timer=None):
@@ -2372,6 +2811,8 @@ class CareStarUI:
     def _on_rotate(self, timer=None):
         if self.mode != "home":
             return
+        if self._card_press is not None:
+            return
         if _time.time() - self.last_user < 15:
             return
         self._select(self.selected + 1, scroll=True, anim=True)
@@ -2391,6 +2832,15 @@ class CareStarUI:
             except Exception:
                 pass
         now = _time.time()
+        # 首页长按兜底检测（触摸代理）：防止个别情况下 PRESSED 事件延迟/丢失
+        if (self.mode == "home" and self._ts is not None and hasattr(self._ts, "pressed")
+                and self._card_press is None):
+            if self._ts.pressed:
+                if self._press_start is None and getattr(self._ts, "x", 0) < COL_X:
+                    self._press_start = now
+                    _dbg("press start by poll")
+            elif self._press_start is not None:
+                self._on_press_end()
         # 「与您聊」文字显示 5 秒后自动消失
         if self._nav_chat_hide_at is not None and now >= self._nav_chat_hide_at:
             self._clear_chat_overlay()
@@ -2438,13 +2888,17 @@ class CareStarUI:
                 elif self.mode == "result":
                     _dbg("long-press result -> home")
                     self._go_home()
-        # 长按右侧地点卡片 3 秒：以该卡片地点名为关键词查高德
+        # 长按右侧地点卡片 3 秒：左侧显示圆环倒计时与「准备为您带路」，到点查高德
         if self._card_press is not None and self.mode == "home":
             idx, t0 = self._card_press
-            if now - t0 >= 3.0:
+            el = now - t0
+            if el >= 3.0:
                 self._card_press = None
                 _dbg("long-press card:", PLACES[idx]["name"])
+                self._card_hold_reset()
                 self._start_place_search(PLACES[idx]["name"])
+            else:
+                self._draw_countdown_ring(el / 3.0)
         # 桌面预览（无摄像头/无传感器）：模拟用户慢慢向右转，直到与目标方向对齐
         if self.mode == "nav":
             if not HAS_MAIX:
@@ -2487,8 +2941,10 @@ class CareStarUI:
 
     def _on_press_start(self, e=None):
         self._press_start = _time.time()
+        _dbg("press start mode=", self.mode)
 
     def _on_press_end(self, e=None):
+        _dbg("press end mode=", self.mode)
         self._press_start = None
         if self.mode == "listening":
             self._finish_listening()
@@ -2680,6 +3136,7 @@ class CareStarUI:
     def _start_voice_listen(self):
         if self.mode != "home":
             return
+        self._card_hold_reset()
         self._clear_chat_page()
         _dbg("start voice listen")
         self.mode = "listening"
@@ -2719,6 +3176,7 @@ class CareStarUI:
     def _start_place_search(self, keyword):
         if self.mode != "home":
             return
+        self._card_hold_reset()
         self._clear_chat_page()
         self.mode = "searching"
         self._pulse_t = _time.time()
@@ -2765,6 +3223,7 @@ class CareStarUI:
     # ---- 返回首页，清理所有中间页面 ----
     def _go_home(self):
         _dbg("go_home from mode=", self.mode)
+        self._card_hold_reset()
         self._session_id = None
         self._nav_trace = None
         if self._voice is not None:
@@ -3239,14 +3698,17 @@ class CareStarUI:
                 bsize -= 2
             add_at(btext, "regular", bsize, C_MUTED, 43, 142)
 
-        # 请坐 N 站 / 在 XX 站下车（两行大字，第二行琥珀色强调）
+        # 请坐 N 站 / 在 XX 站下车（两行大字，第二行琥珀色强调；站台页只显示「请上车」）
         if to:
             line1 = ("请坐 %s 站" % via) if via else "请上车"
+            alight = st.get("alight", True)
             ssize = 48
-            while ssize > 28 and 43 + text_px_width("在 %s 站下车" % to, ssize) > 400:
+            check_txt = ("在 %s 站下车" % to) if alight else line1
+            while ssize > 28 and 43 + text_px_width(check_txt, ssize) > 400:
                 ssize -= 4
             add_at(line1, "medium", ssize, C_WHITE, 43, 297 + (70 - ssize) // 2)
-            add_at("在 %s 站下车" % to, "medium", ssize, C_AMBER, 43, 367 + (70 - ssize) // 2)
+            if alight:
+                add_at("在 %s 站下车" % to, "medium", ssize, C_AMBER, 43, 367 + (70 - ssize) // 2)
 
         # 乘车页同样提供「与您聊」按钮
         self._transit_chat_btn = self._make_chat_button(page, 430, 332)
@@ -3632,6 +4094,7 @@ class CareStarUI:
         if self.mode != "bus":
             return
         self._clear_bus_page()
+        self._clear_transit_page()
         self._press_start = None
         self.mode = "nav"
         if self._nav_page is not None:
@@ -4033,111 +4496,18 @@ class CareStarUI:
         self._bus_checking = False
 
     def _show_bus(self, stop):
-        """公交站台信息页：站名 + 经过线路 + 开往方向 + 参考到站时间"""
+        """到达公交站台：使用与地铁统一的大字乘车页；多条线路时直接选第一辆到站的车"""
         if self.mode != "nav":
             return
-        _dbg("show_bus", stop.get("name"))
-        self.mode = "bus"
-        self._clear_places_page()
-        self._clear_bus_page()
-        self._clear_chat_overlay()
-        # 导航页先隐藏（保留摄像头与导航状态，长按继续时恢复）
-        if self._nav_page is not None:
-            try:
-                self._nav_page.add_flag(lv.OBJ_FLAG.HIDDEN)
-            except Exception:
-                pass
-        self.txt_said.set_visible(False)
-        self.txt_reply.set_visible(False)
-        self.txt_prompt.set_visible(False)
-        try:
-            self.ring_small.add_flag(lv.OBJ_FLAG.HIDDEN)
-        except Exception:
-            pass
-        self.tap_layer.add_flag(lv.OBJ_FLAG.HIDDEN)
-
-        page = lv.obj(self.scr)
-        page.set_pos(0, 0)
-        page.set_size(W, H)
-        page.set_style_bg_color(lv.color_hex(C_BLACK), 0)
-        page.set_style_bg_opa(lv.OPA.COVER, 0)
-        page.set_style_border_width(0, 0)
-        page.set_style_pad_all(0, 0)
-        self._no_scroll(page)
-        self._bind_screen_press(page)
-        self._bus_page = page
-        self._press_start = None
-        self._screen_latched = False
-        self._touch_down = None
-        self._touch_dragging = False
-        self._touch_skip_fired = False
-        f = self.fonts
-
-        # 顶部：站名 + 「公交站」徽标 + 距离/线路数 + 当前时间 + 返回提示
-        raw_name = stop.get("name", "公交站")
-        title = raw_name.replace("(公交站)", "").replace("（公交站）", "").replace("公交站", "").strip() or raw_name
-        self._bus_texts.append(Text(page, f, title, "medium", 34, C_WHITE, 40, 24))
-        badge = lv.obj(page)
-        badge.set_pos(min(560, 40 + text_px_width(title, 34) + 14), 28)
-        badge.set_size(78, 30)
-        badge.set_style_radius(0, 0)
-        badge.set_style_bg_color(lv.color_hex(C_AMBER), 0)
-        badge.set_style_bg_opa(lv.OPA.COVER, 0)
-        badge.set_style_border_width(0, 0)
-        badge.set_style_pad_all(0, 0)
-        self._no_scroll(badge)
-        try:
-            badge.remove_flag(lv.OBJ_FLAG_CLICKABLE)
-        except Exception:
-            pass
-        self._bus_texts.append(Text(badge, f, "公交站", "regular", 18, C_BLACK, 0, 0, center=(39, 15), bg=C_AMBER))
-
-        sub = "距您 %d 米 · 共 %d 条线路" % (int(stop.get("distance", 0)), len(stop.get("lines", [])))
-        self._bus_texts.append(Text(page, f, sub, "regular", 20, C_MUTED, 40, 74))
-
-        now = datetime.datetime.now()
-        self._bus_texts.append(Text(page, f, "%02d : %02d" % (now.hour, now.minute), "regular", 28, C_AMBER, 508, 26))
-
-        # 线路列表：线路名 | 开往方向 | 参考到站时间（右侧留出「与您聊」按钮位置）
-        lines = stop.get("lines", [])[:5]
-        row_w = 380
-        for i, ln in enumerate(lines):
-            row = lv.obj(page)
-            row.set_pos(40, 116 + i * 68)
-            row.set_size(row_w, 58)
-            row.set_style_radius(0, 0)
-            row.set_style_bg_color(lv.color_hex(0x101010), 0)
-            row.set_style_bg_opa(lv.OPA.COVER, 0)
-            eta = ln.get("eta", 8)
-            soon = eta <= 1
-            row.set_style_border_width(2, 0)
-            row.set_style_border_color(lv.color_hex(C_AMBER if soon else 0x3A3A3A), 0)
-            row.set_style_border_opa(lv.OPA.COVER, 0)
-            row.set_style_pad_all(0, 0)
-            self._no_scroll(row)
-            try:
-                row.remove_flag(lv.OBJ_FLAG_CLICKABLE)
-            except Exception:
-                pass
-            name = ln.get("name", "")
-            if len(name) > 4:
-                name = name[:4] + "…"
-            self._bus_texts.append(Text(row, f, name, "medium", 24, C_AMBER, 14, 16))
-            direction = ln.get("direction", "") or ""
-            if direction:
-                if len(direction) > 7:
-                    direction = direction[:7] + "…"
-                self._bus_texts.append(Text(row, f, direction, "regular", 18, C_WHITE, 124, 20))
-            etatxt = "即将到站" if soon else "约 %d 分钟" % eta
-            # 估算宽度时空格按窄宽度计算（text_px_width 会把空格估得过宽导致与方向文字贴在一起）
-            wpx = int(sum(20 * (0.35 if ch == " " else (0.58 if ch.isdigit() else 0.95))
-                          for ch in etatxt))
-            self._bus_texts.append(Text(row, f, etatxt, "medium" if soon else "regular", 20,
-                                        C_AMBER if soon else C_WHITE, row_w - 12 - wpx, 18))
-
-        self._bus_texts.append(Text(page, f, "到站时间按发车间隔估算，仅供参考", "regular", 16, 0x666666, 40, 452))
-        # 公交站台页同样提供「与您聊」按钮
-        self._bus_chat_btn = self._make_chat_button(page, 430, 332)
+        lines = stop.get("lines") or []
+        if not lines:
+            return
+        chosen = min(lines, key=lambda l: l.get("eta", 99))
+        name = chosen.get("name", "公交")
+        direction = (chosen.get("direction") or "").replace("开往", "").strip()
+        stop_name = ((stop.get("name") or "").replace("(公交站)", "")
+                     .replace("（公交站）", "").replace("公交站", "").strip())
+        _dbg("show_bus unified", name, stop_name, "->", direction)
         # 按 ERD Bus_Information 上报各线路参考到站信息（供其他模块读取）
         if erd is not None:
             try:
@@ -4148,7 +4518,18 @@ class CareStarUI:
                         remain_mins=eta, next_interval_mins=eta))
             except Exception:
                 pass
-        self._speak("已到达公交站台，请在站台候车")
+        self.mode = "bus"
+        self._clear_places_page()
+        self._clear_bus_page()
+        st = {"kind": "bus", "line": name, "type": "普通公交线路", "from": stop_name,
+              "to": direction, "via_num": "", "alight": False}
+        self._show_transit(st)
+        msg = "请乘坐%s" % name
+        if direction:
+            msg += "，开往%s方向" % direction
+        if stop_name:
+            msg += "，在%s站上车" % stop_name
+        self._speak(msg)
 
     def _on_voice_poll(self, timer=None):
         if self.mode == "home":
@@ -4365,6 +4746,37 @@ class CareStarUI:
         self._keep.clear()
 
 
+def _welcome_when_ready(ui):
+    """界面、应用与联网服务全部就绪后主动播报一次欢迎语"""
+    t0 = _time.time()
+    while _time.time() - t0 < 45:
+        tts_ok = TTS_DEV is not None and getattr(TTS_DEV, "is_ready", lambda: False)()
+        asr_ok = True
+        if os.path.isfile(LOCAL_ASR):
+            asr_ok = ASR_READY_EVENT.is_set() and ASR_CLIENT is not None
+        if tts_ok and asr_ok:
+            break
+        _time.sleep(0.2)
+
+    def _net_ok():
+        try:
+            import socket
+            s = socket.create_connection(("api.modelbest.cn", 443), timeout=3)
+            s.close()
+            return True
+        except Exception:
+            return False
+
+    t0 = _time.time()
+    while not _net_ok() and _time.time() - t0 < 20:
+        _time.sleep(0.5)
+    t0 = _time.time()
+    while not getattr(ui.weather, "updated", True) and _time.time() - t0 < 8:
+        _time.sleep(0.2)
+    _dbg("welcome: all ready")
+    ui._speak("欢迎使用守护星智能导航助手！")
+
+
 def main():
     disp = ts = proxy = None
     if HAS_MAIX:
@@ -4398,6 +4810,7 @@ def main():
             _start_sensevoice_preload()                   # 后台预加载板载语音识别模型
         except Exception:
             pass
+        threading.Thread(target=_welcome_when_ready, args=(ui,), daemon=True).start()
     preview_sec = float(os.environ.get("CARESTAR_PREVIEW_SEC", "0") or 0)
     shot_path = os.environ.get("CARESTAR_SHOT", "")
     shot_sec = float(os.environ.get("CARESTAR_SHOT_SEC", "2.5") or 2.5)
