@@ -581,6 +581,46 @@ GPS_DEV = None      # 设备端全局 GPS 实例（main 中启动）
 
 
 # ---------------------------------------------------------------------------
+# 触摸代理：LVGL 的 TouchDriver 与页面逻辑共用同一次 read()，避免重复读设备
+# ---------------------------------------------------------------------------
+class TouchProxy:
+    """包装 maix.touchscreen.TouchScreen：
+    由 LVGL 的输入设备驱动统一调用 read()，同时记录最新触摸状态供导航页
+    的左右滑动（调朝向）使用，避免两处同时 read() 互相抢事件。"""
+
+    def __init__(self, ts):
+        self._ts = ts
+        self.x = 0
+        self.y = 0
+        self.pressed = False
+        self.t = 0.0
+
+    def read(self):
+        r = None
+        try:
+            r = self._ts.read()
+        except Exception:
+            r = None
+        if r is not None and len(r) >= 3:
+            try:
+                self.x = int(r[0])
+                self.y = int(r[1])
+                self.pressed = bool(r[2])
+            except Exception:
+                self.pressed = False
+        else:
+            self.pressed = False
+        self.t = _time.time()
+        return r
+
+    def close(self):
+        try:
+            self._ts.close()
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
 # 板载 TTS（MeloTTS，/root/models/melotts）：后台加载 + 队列播放
 # ---------------------------------------------------------------------------
 class TTS:
@@ -1371,13 +1411,14 @@ class CareStarUI:
         self._press_start = None
         self._card_press = None
 
-        # 原始触摸轮询（导航/公交页：左右滑动调朝向、长按跳过路段）
+        # 触摸状态（导航/公交页：左右滑动调朝向；长按由 LVGL 事件 + _on_pulse 触发）
         self._ts = None
         self._touch_down = None
         self._touch_start_x = 0
         self._touch_last_x = 0
         self._touch_dragging = False
         self._touch_skip_fired = False
+        self._screen_latched = False
 
         # 闪光灯 / 乘车页（地铁/公交）/ TTS 播报去重
         self._light = None
@@ -1410,6 +1451,16 @@ class CareStarUI:
             obj.remove_flag(lv.OBJ_FLAG.SCROLLABLE)
         except Exception:
             pass
+
+    def _bind_screen_press(self, obj):
+        """整屏按住事件：PRESSED 记录时间，RELEASED/PRESS_LOST 取消（长按由 _on_pulse 判定）"""
+        try:
+            obj.add_flag(lv.OBJ_FLAG.CLICKABLE)
+        except Exception:
+            pass
+        obj.add_event_cb(self._on_screen_press_start, lv.EVENT.PRESSED, None)
+        obj.add_event_cb(self._on_press_end, lv.EVENT.RELEASED, None)
+        obj.add_event_cb(self._on_press_end, lv.EVENT.PRESS_LOST, None)
 
     # ---- 构建界面 ----
     def _build(self):
@@ -1672,6 +1723,7 @@ class CareStarUI:
                 if self.mode == "home":
                     self._start_voice_listen()
                 elif self.mode in ("nav", "bus"):
+                    self._screen_latched = True
                     self._skip_step()
                 elif self.mode == "result":
                     self._go_home()
@@ -1730,6 +1782,12 @@ class CareStarUI:
 
     def _on_press_end(self, e=None):
         self._press_start = None
+
+    def _on_screen_press_start(self, e=None):
+        """导航页/乘车页/公交站页整屏按住：记录按下时间（长按由 _on_pulse 判定）"""
+        if self._screen_latched:
+            return
+        self._press_start = _time.time()
 
     # ---- 长按下方「今天想去哪儿？」3 秒：进入语音聆听（不以右侧预设地点为参考） ----
     def _start_voice_listen(self):
@@ -1824,6 +1882,7 @@ class CareStarUI:
         self._auto_nav_at = None
         self._press_start = None
         self._card_press = None
+        self._screen_latched = False
         self.tap_layer.add_flag(lv.OBJ_FLAG.HIDDEN)
         self.txt_said.set_visible(False)
         self.txt_reply.set_visible(False)
@@ -2078,6 +2137,7 @@ class CareStarUI:
                 pass
         self._transit_texts = []
         self._transit_key = None
+        self._press_start = None
         if self._nav_page is not None:
             try:
                 self._nav_page.remove_flag(lv.OBJ_FLAG.HIDDEN)
@@ -2113,6 +2173,8 @@ class CareStarUI:
         page.set_style_border_width(0, 0)
         page.set_style_pad_all(0, 0)
         self._no_scroll(page)
+        self._bind_screen_press(page)
+        self._press_start = None
         self._transit_page = page
         f = self.fonts
 
@@ -2187,6 +2249,7 @@ class CareStarUI:
         page.set_style_border_width(0, 0)
         page.set_style_pad_all(0, 0)
         self._no_scroll(page)
+        self._bind_screen_press(page)
         self._nav_page = page
 
         # 1) 全屏摄像头实时画面（RGB565 canvas，进入后由 nav_step 刷新）
@@ -2337,6 +2400,7 @@ class CareStarUI:
 
         # 重置导航进度状态
         self._press_start = None
+        self._screen_latched = False
         self._touch_down = None
         self._touch_dragging = False
         self._touch_skip_fired = False
@@ -2459,7 +2523,9 @@ class CareStarUI:
             return
         steps = self._nav_steps or []
         if self.mode == "bus":
+            # 公交站台页：长按表示「继续导航」，回到当前路段
             self._resume_nav()
+            return
         if not steps:
             return
         if self._step_idx < len(steps) - 1:
@@ -2479,6 +2545,7 @@ class CareStarUI:
         if self.mode != "bus":
             return
         self._clear_bus_page()
+        self._press_start = None
         self.mode = "nav"
         if self._nav_page is not None:
             try:
@@ -2634,16 +2701,20 @@ class CareStarUI:
         return float(best_s)
 
     def _poll_touch(self):
-        """原始触摸轮询（板端）：
+        """触摸状态轮询（板端，状态来自 TouchProxy，由 LVGL 输入驱动统一采样）：
         - 导航页左右滑动：替代指南针调整朝向；
-        - 导航页/公交页按住不动 1.2 秒：跳过当前路段（演示用）。
+        - 长按 1.2 秒跳过当前路段由整屏 PRESSED 事件 + _on_pulse 触发，这里只在松手时复位。
         """
         ts = self._ts
         if ts is None:
             return
         try:
-            r = ts.read()
-            x, y, pressed = int(r[0]), int(r[1]), bool(r[2])
+            if hasattr(ts, "pressed"):
+                pressed = bool(ts.pressed)
+                x = int(ts.x)
+            else:
+                r = ts.read()
+                x, pressed = int(r[0]), bool(r[2])
         except Exception:
             return
         now = _time.time()
@@ -2653,10 +2724,11 @@ class CareStarUI:
                 self._touch_start_x = x
                 self._touch_last_x = x
                 self._touch_dragging = False
-                self._touch_skip_fired = False
             else:
                 if abs(x - self._touch_start_x) > 18:
                     self._touch_dragging = True
+                    # 发生滑动：取消长按判定，避免滑动调朝向时误跳过路段
+                    self._press_start = None
                 if self._touch_dragging and self.mode == "nav":
                     dx = x - self._touch_last_x
                     if dx:
@@ -2666,14 +2738,13 @@ class CareStarUI:
                             self._heading = (self._heading + (-dx) * NAV_SWIPE_DEG_PER_PX) % 360.0
                             self._update_nav_ui()
                 self._touch_last_x = x
-            if (not self._touch_dragging and not self._touch_skip_fired
-                    and self._touch_down is not None and now - self._touch_down >= 1.2):
-                self._touch_skip_fired = True
-                self._skip_step()
         else:
             self._touch_down = None
             self._touch_dragging = False
-            self._touch_skip_fired = False
+            # 松手：清除按住状态与长按锁存，下一次按下才能再次触发长按
+            if self.mode in ("nav", "bus"):
+                self._press_start = None
+                self._screen_latched = False
 
     def nav_step(self):
         """设备端导航循环：摄像头实时画面 + 光流估算转向 + 指南针 UI + 触摸（滑动调朝向/长按跳过）"""
@@ -2818,8 +2889,10 @@ class CareStarUI:
         page.set_style_border_width(0, 0)
         page.set_style_pad_all(0, 0)
         self._no_scroll(page)
+        self._bind_screen_press(page)
         self._bus_page = page
         self._press_start = None
+        self._screen_latched = False
         self._touch_down = None
         self._touch_dragging = False
         self._touch_skip_fired = False
@@ -2977,17 +3050,18 @@ class CareStarUI:
 
 
 def main():
-    disp = ts = None
+    disp = ts = proxy = None
     if HAS_MAIX:
         disp = display.Display()
         ts = touchscreen.TouchScreen()
-        lv.init(disp, ts)
+        proxy = TouchProxy(ts)
+        lv.init(disp, proxy)
     else:
         lv.init(W, H)
 
     ui = CareStarUI()
-    if HAS_MAIX and ts is not None:
-        ui._ts = ts
+    if HAS_MAIX and proxy is not None:
+        ui._ts = proxy
     global GPS_DEV, TTS_DEV
     if HAS_MAIX:
         try:
