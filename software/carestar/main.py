@@ -2613,9 +2613,7 @@ class CareStarUI:
         panel.set_style_radius(0, 0)
         panel.set_style_bg_color(lv.color_hex(0x0C0C0C), 0)
         panel.set_style_bg_opa(lv.OPA.COVER, 0)
-        panel.set_style_border_width(2, 0)
-        panel.set_style_border_color(lv.color_hex(C_WHITE), 0)
-        panel.set_style_border_opa(lv.OPA.COVER, 0)
+        panel.set_style_border_width(0, 0)
         panel.set_style_pad_all(0, 0)
         self._no_scroll(panel)
         try:
@@ -2744,9 +2742,7 @@ class CareStarUI:
         card.set_style_radius(0, 0)
         card.set_style_bg_color(lv.color_hex(0xD32F2F), 0)
         card.set_style_bg_opa(lv.OPA.COVER, 0)
-        card.set_style_border_width(2, 0)
-        card.set_style_border_color(lv.color_hex(C_WHITE), 0)
-        card.set_style_border_opa(lv.OPA.COVER, 0)
+        card.set_style_border_width(0, 0)
         card.set_style_pad_all(0, 0)
         self._no_scroll(card)
         try:
