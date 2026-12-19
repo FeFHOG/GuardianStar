@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="640" height="480" viewBox="0 0 640 480">
+  <title>步行导航</title>
+  <rect x="0" y="0" width="640" height="480" fill="#000000"/>
+  <defs><linearGradient id="cam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232830"/><stop offset="1" stop-color="#0D0F12"/></linearGradient></defs>
+  <rect x="0" y="0" width="640" height="480" fill="url(#cam)"/>
+  <text x="320" y="247.9" fill="#4B515A" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="22" font-weight="400" text-anchor="middle">摄像头实时画面</text>
+  <rect x="20" y="20" width="380" height="118" fill="#0C0C0C" stroke="#FFFFFF" stroke-width="2"/>
+  <image x="34" y="46" width="64" height="64" xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABYElEQVR4nO2YQUrDQBhGPz9+IYEIyVEKLuzS3sSAB6jpZYS4q656llTwHqXLooVKsxCFpml1kswn8xazyfDPe0NWAwQCgcC/xPZLMS3KpxKi9vl9vqspH0th+927VoP9tBdrsEP2Mg3WbC/QYG32XjfYafaeNtg59t412Pn2HjXYb+29aLC/2Q/cYC7sB2swd/YDNDi377WhI/ueGjq177yhB/sOG3qz76ShZ/suGvK7/GuoXkMxLXaDMn+eR1HU9os0U71Vk9vJ6cFxEi9eFvFV3LRh9jCrltX+2G37tM12kyVZm6NbDKvV6siNjq5Hbg+ks0n1PaVpenxXmtQbzMOA7bf1xM1+BQwEIQ4hDiEOIQ4hDiEOIQ4hDiEOIQ4hDiEOIQ4hDiEOIQ4hDiEOIQ4hDiEOIQ4hDvs76kMkIEuywx8u69X1S+2F43mG8c04ssYH8eXrcr1eOz40EAhAl0+aL9082xNm8AAAAABJRU5ErkJggg=="/>
+  <text x="110" y="69.7" fill="#FFFFFF" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="36" font-weight="500" text-anchor="start">直行</text>
+  <text x="112" y="113.6" fill="#9CA3AF" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="20" font-weight="400" text-anchor="start">距离约 1.2 公里 · 前方左转</text>
+  <rect x="474" y="20" width="146" height="40" fill="#0C0C0C" stroke="#666666" stroke-width="2"/>
+  <text x="547" y="47.2" fill="#FFFFFF" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="20" font-weight="400" text-anchor="middle">闪光灯 关</text>
+  <rect x="40" y="400" width="560" height="66" fill="#FFFFFF"/>
+  <rect x="71" y="413" width="3" height="20" fill="#111111"/>
+  <rect x="131" y="433" width="2" height="12" fill="#111111"/>
+  <rect x="191" y="413" width="3" height="20" fill="#111111"/>
+  <rect x="251" y="433" width="2" height="12" fill="#111111"/>
+  <rect x="311" y="413" width="3" height="20" fill="#111111"/>
+  <rect x="371" y="433" width="2" height="12" fill="#111111"/>
+  <rect x="431" y="413" width="3" height="20" fill="#111111"/>
+  <rect x="491" y="433" width="2" height="12" fill="#111111"/>
+  <rect x="551" y="413" width="3" height="20" fill="#111111"/>
+  <text x="72.0" y="455.8" fill="#111111" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="18" font-weight="400" text-anchor="middle">150</text>
+  <text x="192.0" y="455.8" fill="#111111" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="18" font-weight="400" text-anchor="middle">南</text>
+  <text x="312.0" y="455.8" fill="#111111" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="18" font-weight="400" text-anchor="middle">210</text>
+  <text x="432.0" y="455.8" fill="#111111" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="18" font-weight="400" text-anchor="middle">240</text>
+  <text x="552.0" y="455.8" fill="#111111" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="18" font-weight="400" text-anchor="middle">西</text>
+  <rect x="334" y="408" width="4" height="50" fill="#FFD400"/>
+  <rect x="318" y="402" width="4" height="34" fill="#1DB954"/>
+</svg>

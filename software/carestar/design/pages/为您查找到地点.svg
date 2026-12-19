@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="640" height="480" viewBox="0 0 640 480">
+  <title>为您查找到地点</title>
+  <rect x="0" y="0" width="640" height="480" fill="#000000"/>
+  <text x="40" y="95.4" fill="#FFFFFF" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="38" font-weight="400" text-anchor="start">我想去太平山公园散步</text>
+  <text x="40" y="230.4" fill="#FFB014" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="30" font-weight="400" text-anchor="start">已为您查找到5个地点</text>
+</svg>

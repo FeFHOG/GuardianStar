@@ -725,7 +725,12 @@ class VoiceSession(threading.Thread):
         super().__init__(daemon=True)
         self.post = post          # post(dict) 线程安全地投递给 UI 线程
         self.stop_flag = threading.Event()
+        self.release_flag = threading.Event()   # 用户松手：尽快结束录音进入转写
         self._busy_written = False
+
+    def finish(self):
+        """用户松手后调用：立即结束录音，发送剩余音频并等待转写结果"""
+        self.release_flag.set()
 
     # ---- busy 标记（docs/04-板端开发.md） ----
     def _write_busy(self):
@@ -766,7 +771,12 @@ class VoiceSession(threading.Thread):
         for _ in range(22):
             if self.stop_flag.is_set():
                 return
+            if self.release_flag.is_set():
+                break
             _time.sleep(0.1)
+        if self.stop_flag.is_set():
+            return
+        self.post({"type": "processing"})
         said = os.environ.get("CARESTAR_MOCK_SAID", "今天想去公园散步")
         self.post({"type": "text", "text": said})
         self._find_and_post(key, said)
@@ -856,7 +866,8 @@ class VoiceSession(threading.Thread):
             # 1) 握手：等 queue_done -> session.init，等 session.created
             ready = False
             deadline = _time.time() + 15
-            while _time.time() < deadline and not self.stop_flag.is_set():
+            while (_time.time() < deadline and not self.stop_flag.is_set()
+                   and not self.release_flag.is_set()):
                 ev = recv(timeout=0.3)
                 if ev is None:
                     continue
@@ -871,7 +882,10 @@ class VoiceSession(threading.Thread):
                     self.post({"type": "error", "text": "语音服务连接失败"})
                     return
             if not ready:
-                self.post({"type": "error", "text": "语音服务连接超时"})
+                if self.release_flag.is_set() and not self.stop_flag.is_set():
+                    self.post({"type": "error", "text": "没有听清，请再说一次"})
+                else:
+                    self.post({"type": "error", "text": "语音服务连接超时"})
                 return
 
             # 2) 录音 + 能量 VAD，每秒发送一个 Unit（16k float32）
@@ -905,7 +919,7 @@ class VoiceSession(threading.Thread):
                     if ev.get("type") == "response.output.delta" and ev.get("kind") == "text":
                         texts.append(ev.get("text", ""))
 
-            while not self.stop_flag.is_set():
+            while not self.stop_flag.is_set() and not self.release_flag.is_set():
                 if test_pcm is not None:
                     if test_pos >= len(test_pcm):
                         break
@@ -958,9 +972,12 @@ class VoiceSession(threading.Thread):
 
             if self.stop_flag.is_set():
                 return
-            if sent_samples == 0 and not texts:
+            # 还没开口（或没录到任何声音）就松手：直接提示
+            if not speech_started and not texts and sent_samples == 0:
                 self.post({"type": "error", "text": "没有听清，请再说一次"})
                 return
+            # 录音结束（松手或静音收尾）：立即通知界面把「正在聆听」改为「请稍候」
+            self.post({"type": "processing"})
             # 发送剩余不足 1 秒的音频（补零），再补 2 秒静音让模型收尾
             if pcm_buf:
                 send_samples(pcm_buf)
@@ -1313,6 +1330,10 @@ class Text:
         self._text = text
         if HAS_FREETYPE:
             self.widget.set_text(text)
+            try:
+                self.widget.invalidate()
+            except Exception:
+                pass
         else:
             im = self._pil_bitmap(text)
             w, h = im.size
@@ -1410,6 +1431,7 @@ class CareStarUI:
         self._last_progress = 0.0
         self._press_start = None
         self._card_press = None
+        self._ring_fixed = False
 
         # 触摸状态（导航/公交页：左右滑动调朝向；长按由 LVGL 事件 + _on_pulse 触发）
         self._ts = None
@@ -1542,7 +1564,7 @@ class CareStarUI:
         self._timers.append(lv.timer_create(self._on_tick, 500, None))
         self._timers.append(lv.timer_create(self._on_rotate, 7000, None))
         self._timers.append(lv.timer_create(self._on_voice_poll, 100, None))
-        self._timers.append(lv.timer_create(self._on_pulse, 80, None))
+        self._timers.append(lv.timer_create(self._on_pulse, 40, None))
 
         self._refresh_time()
         self.weather.start()
@@ -1703,12 +1725,14 @@ class CareStarUI:
 
     def _on_pulse(self, timer=None):
         if self.mode in ("listening", "searching"):
+            self._ring_fixed = False
             k = (math.sin((_time.time() - self._pulse_t) * 4.0) + 1.0) / 2.0
             try:
                 self.ring_small.set_style_opa(int(140 + 115 * k), 0)
             except Exception:
                 pass
-        else:
+        elif not self._ring_fixed:
+            self._ring_fixed = True
             try:
                 self.ring_small.set_style_opa(255, 0)
             except Exception:
@@ -1782,6 +1806,21 @@ class CareStarUI:
 
     def _on_press_end(self, e=None):
         self._press_start = None
+        if self.mode == "listening":
+            self._finish_listening()
+
+    def _finish_listening(self):
+        """松手：立即把「正在聆听」改为「请稍候」，并让语音会话尽快结束录音进入转写"""
+        if self.mode != "listening":
+            return
+        if self.txt_prompt.get_text() != "请稍候":
+            self.txt_prompt.set_text("请稍候")
+        v = self._voice
+        if v is not None:
+            try:
+                v.finish()
+            except Exception:
+                pass
 
     def _on_screen_press_start(self, e=None):
         """导航页/乘车页/公交站页整屏按住：记录按下时间（长按由 _on_pulse 判定）"""
@@ -2981,6 +3020,10 @@ class CareStarUI:
                     self.ring_small.remove_flag(lv.OBJ_FLAG.HIDDEN)
                 except Exception:
                     pass
+            elif t == "processing":
+                # 松手/静音收尾：进入转写与检索阶段
+                if self.mode == "listening":
+                    self.txt_prompt.set_text("请稍候")
             elif t == "places":
                 # 橙色回复「已为您查找到N个地点」：隐藏下方图标与“长按屏幕返回”，2 秒后切到地点列表页
                 self.mode = "result"
