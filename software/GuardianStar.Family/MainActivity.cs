@@ -34,6 +34,14 @@ public sealed class MainActivity : Activity
         panel.AddView(new TextView(this) { Text = "守护星", TextSize = 30 });
         status = new(this) { Text = "连接家属服务后查看长辈状态", TextSize = 16 };
         panel.AddView(status);
+        var pair = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Horizontal };
+        var scan = new Button(this) { Text = "扫码绑定" };
+        var album = new Button(this) { Text = "从相册识别" };
+        scan.Click += (_, _) => Scan();
+        album.Click += (_, _) => StartActivityForResult(new Intent(Intent.ActionGetContent).SetType("image/*").AddCategory(Intent.CategoryOpenable), 52);
+        pair.AddView(scan, new LinearLayout.LayoutParams(0, -2, 1));
+        pair.AddView(album, new LinearLayout.LayoutParams(0, -2, 1));
+        panel.AddView(pair);
         Button(panel, "连接设置", Settings);
         Button(panel, "设备状态与安全告警", () => Perform(ShowDashboard));
         Button(panel, "历史轨迹", TrackPicker);
@@ -44,6 +52,12 @@ public sealed class MainActivity : Activity
         panel.AddView(body);
         if (Intent?.GetStringExtra("event_id") is { } item)
             Perform(() => Detail(item));
+        else if (Connection.Load(this).Token.Length > 0)
+        {
+            StartForegroundService(new Intent(this, typeof(AlertService)));
+            Perform(ShowDashboard);
+        }
+        else status.Text = "请扫码绑定，或从相册选择守护星绑定码。";
     }
 
     private void Perform(Func<Task> run) => _ = Guard(run);
@@ -92,18 +106,55 @@ public sealed class MainActivity : Activity
         Button(body, "保存连接并开启告警通知", () => Perform(async () =>
         {
             var candidate = new Connection(host.Text!.Trim(), device.Text!.Trim(), family.Text!.Trim());
-            var check = await new Api(candidate).Get<DeviceStatus>("status");
-            Connection.Preferences(this).Edit()!.PutString("server", candidate.Server)!
-                .PutString("device", candidate.Device)!.PutString("family_token", candidate.Token)!
-                .PutString("device_token", phone.Text?.Trim())!.Apply();
-            status.Text = check.Online ? "长辈设备在线" : "服务已连接，长辈设备离线";
-            if (OperatingSystem.IsAndroidVersionAtLeast(33)
-                && CheckSelfPermission(Android.Manifest.Permission.PostNotifications) != Permission.Granted)
-                RequestPermissions([Android.Manifest.Permission.PostNotifications], 10);
-            StopService(new Intent(this, typeof(AlertService)));
-            StartForegroundService(new Intent(this, typeof(AlertService)));
-            await ShowDashboard();
+            await SaveConnection(candidate, phone.Text?.Trim() ?? "");
         }));
+    }
+
+    private async Task SaveConnection(Connection candidate, string phoneToken, bool paired = false)
+    {
+        if (!paired) await new Api(candidate).Get<DeviceStatus>("status");
+        Connection.Preferences(this).Edit()!.PutString("server", candidate.Server)!
+            .PutString("device", candidate.Device)!.PutString("family_token", candidate.Token)!
+            .PutString("device_token", phoneToken)!.Apply();
+        status.Text = "已绑定 " + candidate.Device;
+        if (OperatingSystem.IsAndroidVersionAtLeast(33)
+            && CheckSelfPermission(Android.Manifest.Permission.PostNotifications) != Permission.Granted)
+            RequestPermissions([Android.Manifest.Permission.PostNotifications], 10);
+        StopService(new Intent(this, typeof(AlertService)));
+        StartForegroundService(new Intent(this, typeof(AlertService)));
+        await ShowDashboard();
+    }
+
+    private void Scan()
+    {
+        if (CheckSelfPermission(Android.Manifest.Permission.Camera) != Permission.Granted)
+            RequestPermissions([Android.Manifest.Permission.Camera], 51);
+        else StartActivityForResult(new Intent(this, typeof(PairActivity)), 51);
+    }
+
+    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != 51) return;
+        if (grantResults.Length > 0 && grantResults[0] == Permission.Granted) Scan();
+        else status.Text = "没有相机权限，可从相册识别绑定码。";
+    }
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        if (resultCode != Result.Ok || data is null || requestCode is not (51 or 52)) return;
+        Perform(async () =>
+        {
+            status.Text = "正在识别绑定码…";
+            var qr = requestCode == 51 ? data.GetStringExtra("pair") :
+                await Task.Run(() => PairQr.Image(ContentResolver!, data.Data!));
+            var connection = await Api.Pair(qr);
+            var current = Connection.Load(this);
+            var phone = current.Server == connection.Server && current.Device == connection.Device
+                ? Connection.Load(this, true).Token : "";
+            await SaveConnection(connection, phone, true);
+        });
     }
 
     private static string Get(JsonElement node, string key, string fallback = "") =>

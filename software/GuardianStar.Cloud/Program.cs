@@ -10,6 +10,7 @@ using GuardianStar.Contracts;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower);
 builder.Services.AddSingleton<DeviceStore>();
+builder.Services.AddSingleton<Pairing>();
 builder.Services.AddHttpClient();
 builder.Services.AddHostedService<BackgroundDelivery>();
 builder.Services.AddRateLimiter(options => options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
@@ -45,6 +46,19 @@ group.AddEndpointFilter(async (context, next) =>
 });
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+
+group.MapPost("/pairing", (HttpContext ctx, Pairing pairing) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    return Results.Ok(pairing.Issue());
+});
+
+app.MapPost("/v1/pair", (HttpContext ctx, PairRequest input, Pairing pairing) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    if (!pairing.Redeem(input.Code)) return Results.Unauthorized();
+    return Results.Ok(new { device, token = familyToken });
+});
 
 group.MapPost("/sync", (DeviceSync sync, DeviceStore store) =>
 {

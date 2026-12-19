@@ -34,6 +34,21 @@ internal sealed class Api(Connection connection)
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
     { Timeout = TimeSpan.FromSeconds(12) };
 
+    public static async Task<Connection> Pair(string? qr)
+    {
+        const string prefix = "GS1:";
+        const string server = "https://8.159.144.2";
+        if (qr is null || !qr.StartsWith(prefix, StringComparison.Ordinal) || qr.Length != 52
+            || !qr[4..].All(char.IsAsciiHexDigit))
+            throw new InvalidOperationException("请使用守护星家属绑定二维码。");
+        using var response = await Http.PostAsJsonAsync(server + "/v1/pair", new { code = qr[4..] });
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new InvalidOperationException("绑定码已使用或过期，请申请新码。");
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return new Connection(server, result.GetProperty("device").GetString()!, result.GetProperty("token").GetString()!);
+    }
+
     public async Task<T> Get<T>(string path, CancellationToken token = default) =>
         await Send<T>(HttpMethod.Get, path, null, token);
 
