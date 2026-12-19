@@ -21,6 +21,7 @@ from .runtime import read
 from .integration import validate_call
 from .safety import FallDetector
 from .sensors import serial_gps
+from .cam_speech import MeloTTSPlayer, SenseVoiceASR
 from .speech_bridge import CamMicrophone
 from .storage import Store
 from .uart_bridge import send as send_uart
@@ -43,6 +44,13 @@ class CamBridge:
         self.last_position = 0.0
         self.uart_lock = Lock()
         self.serial = None
+        asr_cfg = config.get("asr", {})
+        self.asr = SenseVoiceASR(asr_cfg.get("model")) if asr_cfg.get("enabled") else None
+        tts_cfg = config.get("tts", {})
+        self.tts_player = (
+            MeloTTSPlayer(tts_cfg.get("model"), tts_cfg.get("speed", 0.8), tts_cfg.get("volume", 80))
+            if tts_cfg.get("enabled") else None
+        )
 
     def request(self, path, body=None, kind="application/json", seconds=2):
         req = Request(self.url + path, body, headers={
@@ -127,6 +135,23 @@ class CamBridge:
             pass
 
     def upload(self, raw):
+        if self.asr is not None:
+            try:
+                text = self.asr.transcribe(raw)
+            except Exception as error:
+                print(f"板端识别失败，回退上传录音（{type(error).__name__}）", flush=True)
+                text = ""
+            if text:
+                try:
+                    answer = self.request("/v1/audio/text", json.dumps({"text": text}).encode(), seconds=80)
+                except (OSError, ValueError) as error:
+                    # The Pi may already have processed the text; re-uploading
+                    # the WAV would execute the utterance twice.
+                    print(f"文本发送结果未知，跳过录音重发（{type(error).__name__}）", flush=True)
+                    return
+                if not isinstance(answer, dict) or answer.get("status") not in ("no_classifier", "busy"):
+                    return
+                print(f"树莓派未处理文本（{answer.get('status')}），回退上传录音", flush=True)
         try:
             self.request("/v1/audio", raw, "audio/wav", seconds=80)
         except (OSError, ValueError):
@@ -144,10 +169,38 @@ class CamBridge:
 
     def playback(self):
         process = None
+        speech_thread = None
+        fallback = []
         cursor = ""
         local_play = 0.0
+
+        def speak_local(item):
+            try:
+                self.tts_player.say(item["text"])
+            except Exception as error:
+                print(f"板端合成失败，回退播放WAV（{type(error).__name__}）", flush=True)
+                fallback.append(item)
+
+        def play_wav(item):
+            proc = subprocess.Popen(["aplay", "-q"], stdin=subprocess.PIPE)
+            data = base64.b64decode(item["wav"], validate=True)
+            Thread(target=proc.communicate, args=(data,), daemon=True).start()
+            return proc
+
         try:
             while not self.quit.is_set():
+                if speech_thread and not speech_thread.is_alive():
+                    speech_thread = None
+                    if fallback:
+                        try:
+                            process = play_wav(fallback.pop(0))
+                        except Exception as error:
+                            print(f"回退播放失败（{type(error).__name__}）", flush=True)
+                            self.playing.clear()
+                            self.priority = 99
+                    else:
+                        self.playing.clear()
+                        self.priority = 99
                 if process and process.poll() is not None:
                     process = None
                     self.playing.clear()
@@ -162,23 +215,39 @@ class CamBridge:
                     unreported_fall = any(event["data"]["sensor_type"] == "FALL_DETECT"
                                           and now_ms() - event["timestamp_ms"] >= 15_000 for event in pending)
                     recovered = any(event["data"]["sensor_type"] == "POSTURE_RECOVERED" for event in pending)
-                    if local and (has_sos or unreported_fall and not recovered) and not process and monotonic() - local_play >= 8:
+                    if local and (has_sos or unreported_fall and not recovered) and not process and not speech_thread and monotonic() - local_play >= 8:
                         local_play = monotonic()
                         process = subprocess.Popen(["aplay", "-q", str(local)])
                         self.priority = 1
                         self.playing.set()
-                if status and status["id"] != cursor and (not process or status["priority"] <= self.priority):
+                if status and status["id"] != cursor and ((not process and not speech_thread) or status["priority"] <= self.priority):
                     if process:
                         process.terminate()
                         process.wait(timeout=2)
+                        process = None
+                    if speech_thread:
+                        self.tts_player.stop()
+                        speech_thread.join(timeout=3)
+                        speech_thread = None
+                        fallback.clear()
                     cursor = status["id"]
                     self.priority = status["priority"]
                     self.playing.set()
-                    process = subprocess.Popen(["aplay", "-q"], stdin=subprocess.PIPE)
-                    data = base64.b64decode(status["wav"], validate=True)
-                    Thread(target=process.communicate, args=(data,), daemon=True).start()
+                    if self.tts_player is not None and status.get("text"):
+                        speech_thread = Thread(target=speak_local, args=(status,), daemon=True)
+                        speech_thread.start()
+                    else:
+                        try:
+                            process = play_wav(status)
+                        except Exception as error:
+                            print(f"播放失败（{type(error).__name__}）", flush=True)
+                            self.playing.clear()
+                            self.priority = 99
                 self.quit.wait(0.08)
         finally:
+            if speech_thread:
+                self.tts_player.stop()
+                speech_thread.join(timeout=2)
             if process and process.poll() is None:
                 process.terminate()
             self.playing.clear()
@@ -214,16 +283,12 @@ def obstacle_server(bridge, port):
             server.handle_request()
 
 
-def main():
-    parser = argparse.ArgumentParser(description="松果 CAM2 原生外设桥接")
-    parser.add_argument("config", type=Path)
-    arguments = parser.parse_args()
+def run_bridge(bridge):
     from maix import app, audio, camera, display, image
     from maix.ext_dev import imu
     from maix.peripheral import key
 
-    config = read(arguments.config)
-    bridge = CamBridge(config)
+    config = bridge.config
     motion = FallDetector()
     sensor = imu.IMU("default", mode=imu.Mode.DUAL, acc_scale=imu.AccScale.ACC_SCALE_8G)
     capture = camera.Camera(320, 240) if config.get("own_camera", False) else None
@@ -301,7 +366,18 @@ def main():
     finally:
         bridge.quit.set()
         bridge.speech.shutdown(wait=False, cancel_futures=True)
+        if bridge.asr is not None:
+            bridge.asr.close()
+        if bridge.tts_player is not None:
+            bridge.tts_player.close()
         button.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="松果 CAM2 原生外设桥接")
+    parser.add_argument("config", type=Path)
+    arguments = parser.parse_args()
+    run_bridge(CamBridge(read(arguments.config)))
 
 
 if __name__ == "__main__":

@@ -35,3 +35,6 @@ obj/
 **/.hf-cache/
 **/.venv-*/
 /run/
+
+# Local operator scripts, downloaded model copies and device test artifacts
+/outputs/

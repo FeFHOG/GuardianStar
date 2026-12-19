@@ -1,7 +1,7 @@
 """RabbitMQ application consumer and integration topics."""
 
 import json
-import json
+from dataclasses import asdict
 
 from ..voice.intent_router import publish_call
 from .integration import EXCHANGE, INTEGRATION_KEYS, INTEGRATION_QUEUE, NAVIGATION_REPLY_PREFIX
@@ -11,15 +11,22 @@ class Bus:
     def __init__(self, url, applications):
         self.url = url
         self.applications = applications
+        self.local_handler = None
 
     def publish(self, call):
+        if self.local_handler is not None:
+            self.local_handler(asdict(call))
+            return
         publish_call(self.url, EXCHANGE, self.applications[call.intent].queue, call)
 
     def reply(self, queue, payload):
-        import pika
-
         if not isinstance(queue, str) or not queue.startswith(NAVIGATION_REPLY_PREFIX):
             raise ValueError("invalid navigation reply queue")
+        if self.local_handler is not None:
+            # Single-board mode: navigation reply queues live on the broker,
+            # which this device does not run.
+            return
+        import pika
         params = pika.URLParameters(self.url)
         params.socket_timeout, params.stack_timeout, params.blocked_connection_timeout = 3, 5, 5
         with pika.BlockingConnection(params) as connection:
@@ -32,6 +39,10 @@ class Bus:
             )
 
     def serve(self, stop, handle):
+        if self.local_handler is not None:
+            while not stop.wait(0.5):
+                pass
+            return
         import pika
 
         bindings = {}

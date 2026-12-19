@@ -8,6 +8,11 @@ model = "deepseek-flash"
 timeout_seconds = 35
 minimum_score = 0.85
 
+[router]
+endpoint = ""
+timeout_seconds = 10
+minimum_score = 0.85
+
 [rabbitmq]
 url = "amqp://127.0.0.1:5672/%2F"
 exchange = "guardianstar.intents"

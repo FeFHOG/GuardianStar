@@ -20,3 +20,15 @@ baud_rate = 9600
 # Set to the verified CAM2 U2 device.
 serial_device = ""
 baud_rate = 115200
+
+[asr]
+# On-device SenseVoice recognition; disabled keeps WAV upload to the Pi.
+enabled = false
+model = "/root/models/sensevoice-maixcam2/model.mud"
+
+[tts]
+# On-device MeloTTS playback of Pi replies; falls back to aplay WAV.
+enabled = false
+model = "/root/models/melotts/melotts-zh.mud"
+speed = 0.8
+volume = 80

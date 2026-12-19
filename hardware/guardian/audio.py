@@ -80,12 +80,15 @@ class Speaker:
             try:
                 if expires is not None and now_ms() >= expires:
                     continue
-                if wav is None:
+                if wav is None and self.config.get("output", "cam") != "cam":
                     wav = subprocess.run(
                         ["espeak-ng", "-v", self.config.get("offline_voice", "cmn"),
                          "-s", "125", "--stdout", "--", text],
                         capture_output=True, timeout=3, check=True,
                     ).stdout
+                elif wav is None:
+                    # CAM-side playback synthesizes from text on device.
+                    wav = b""
                 with self.lock:
                     if priority == 3 and epoch != self.priority_epoch or self.closed:
                         continue
@@ -96,6 +99,7 @@ class Speaker:
                             "id": uuid4().hex, "priority": priority,
                             "expires_ms": expires or now_ms() + 15_000,
                             "wav": base64.b64encode(wav).decode("ascii"),
+                            "text": text,
                         }
                         if priority < 3:
                             items = [entry for entry in self.remote_items if entry["priority"] <= priority]

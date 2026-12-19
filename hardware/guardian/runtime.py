@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from ..voice.__main__ import HERE as VOICE_CONFIG
 from ..voice.deepseek import DeepSeek, DeepSeekError
+from ..voice.router_client import RemoteRouter
 from ..voice.intent_router import IntentRouter, RoutingError, load_applications
 from .audio import OfflineKeywords, Speaker
 from .bus import Bus
@@ -73,12 +74,23 @@ class Runtime:
             feed = Gtfs(transit, token)
         self.transit = Transit(self.store, self.speaker, self.location.current, transit["endpoint"], token, feed)
         self.applications = load_applications(VOICE_CONFIG / "applications.toml")
-        self.router = IntentRouter(self.applications, voice_settings["deepseek"]["minimum_score"])
+        router_cfg = voice_settings.get("router", {})
+        minimum = router_cfg.get("minimum_score", voice_settings["deepseek"]["minimum_score"])
+        self.router = IntentRouter(self.applications, minimum)
         self.bus = Bus(secrets.get("amqp_url", self.edge["amqp_url"]), self.applications)
+        if not self.bus.url:
+            # Single-board mode (PineCAM): no broker on device, deliver in-process.
+            self.bus.local_handler = self.handle_call
         self.provider = provider
         if provider is None and (key := voice_secrets.get("deepseek", {}).get("api_key")):
             api = voice_settings["deepseek"]
             self.provider = DeepSeek(key, api["model"], api["timeout_seconds"])
+        elif provider is None and router_cfg.get("endpoint"):
+            self.provider = RemoteRouter(
+                router_cfg["endpoint"],
+                voice_secrets.get("router", {}).get("token", ""),
+                router_cfg.get("timeout_seconds", 10),
+            )
         audio = settings["audio"]
         model = audio.get("vosk_model_dir")
         self.keywords = OfflineKeywords(HERE / model if model else None, audio["wake_phrase"])
@@ -221,6 +233,8 @@ class Runtime:
         if normalized(text).strip("，。！？") == normalized(self.keywords.wake):
             self.speaker.say("我在，您请说。", offline=True)
             return {"status": "awake"}
+        if self.provider is None:
+            return {"status": "no_classifier"}
         decision = self.router.interpret(self.provider.classify(self.router.system_prompt, data), raw)
         if self.safety.busy():
             return {"status": "safety"}
@@ -481,6 +495,18 @@ class Ingest(BaseHTTPRequestHandler):
                 self._send(202, {"status": "accepted"})
             elif self.path == "/v1/audio" and raw.startswith(b"RIFF"):
                 self._send(200, runtime.voice_audio(raw))
+            elif self.path == "/v1/audio/text":
+                data = json.loads(raw)
+                text = data.get("text") if isinstance(data, dict) else None
+                if not isinstance(text, str) or not text.strip() or len(text) > 2000:
+                    raise ValueError("invalid text")
+                if not runtime.voice_lock.acquire(blocking=False):
+                    self._send(200, {"status": "busy"})
+                else:
+                    try:
+                        self._send(200, runtime.voice_text(text.strip()))
+                    finally:
+                        runtime.voice_lock.release()
             else:
                 self._send(404, {"error": "not_found"})
         except (KeyError, TypeError, ValueError, OSError):

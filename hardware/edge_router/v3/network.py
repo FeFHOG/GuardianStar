@@ -1,5 +1,5 @@
 """V3: frozen prefix, last-block LoRA and character span decoder."""
-import json, math
+import json, math, os
 from pathlib import Path
 import torch
 from torch import nn
@@ -71,10 +71,13 @@ class SpanRouter(nn.Module):
 
 def get_base(key):
     name,rev,cls=BASES[key]
-    tok=AutoTokenizer.from_pretrained(name,revision=rev,padding_side="right")
+    local=os.environ.get("GUARDIAN_BASE_DIR")
+    src=local if local and Path(local).is_dir() else name
+    kw={} if src!=name else {"revision":rev}
+    tok=AutoTokenizer.from_pretrained(src,padding_side="right",**kw)
     if tok.pad_token_id is None:tok.pad_token=tok.eos_token
-    full,info=cls.from_pretrained(name,revision=rev,dtype=torch.float16 if DEVICE=="cuda" else torch.float32,
-        attn_implementation="sdpa",output_loading_info=True)
+    full,info=cls.from_pretrained(src,dtype=torch.float16 if DEVICE=="cuda" else torch.float32,
+        attn_implementation="sdpa",output_loading_info=True,**kw)
     missing=[x for x in info["missing_keys"] if not x.startswith("lm_head")]
     assert not missing,missing[:5]
     m=full.model.to(DEVICE).eval().requires_grad_(False)
