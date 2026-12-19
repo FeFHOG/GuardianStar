@@ -2069,9 +2069,16 @@ class CareStarUI:
         self._chat_return = None
         self._chat_touch_down = False
         self._chat_busy = False
+        self._chat_active = False
+        self._chat_source = None
         self._nav_chat_btn = None
         self._transit_chat_btn = None
         self._bus_chat_btn = None
+        self._nav_chat_bg = None
+        self._nav_chat_prompt = None
+        self._nav_chat_said = None
+        self._nav_chat_reply = None
+        self._auto_home_at = None
 
         self._build()
 
@@ -2370,13 +2377,19 @@ class CareStarUI:
             if now - self._chat_press_start >= 1.2:
                 self._chat_press_start = None
                 self._start_chat()
-        # 对话页：通过触摸代理检测松手（页面切换后 LVGL 事件可能丢失）
-        if self.mode == "chat" and self._ts is not None and hasattr(self._ts, "pressed"):
+        # 「与您聊」：通过触摸代理检测松手（按钮隐藏/事件丢失时也能结束录音）
+        if self._chat_active and self._ts is not None and hasattr(self._ts, "pressed"):
             if self._ts.pressed:
                 self._chat_touch_down = True
             elif self._chat_touch_down:
                 self._chat_touch_down = False
                 self._finish_chat_listening()
+        # 普通对话/无法识别等未进入地点列表：3 秒自动回主界面
+        if (self.mode == "result" and self._auto_home_at is not None
+                and now >= self._auto_home_at):
+            self._auto_home_at = None
+            self._go_home()
+            return
         # 长按检测：首页「今天想去哪儿？」长按 3 秒自动查找地点；
         # 导航/公交页长按屏幕跳过当前路段；结果页长按返回首页
         if self._press_start is not None:
@@ -2386,12 +2399,11 @@ class CareStarUI:
                 if self.mode == "home":
                     self._start_voice_listen()
                 elif self.mode in ("nav", "bus"):
-                    self._screen_latched = True
-                    self._skip_step()
+                    if not self._chat_active:
+                        self._screen_latched = True
+                        self._skip_step()
                 elif self.mode == "result":
                     self._go_home()
-                elif self.mode == "chat" and not self._chat_busy:
-                    self._exit_chat()
         # 长按右侧地点卡片 3 秒：以该卡片地点名为关键词查高德
         if self._card_press is not None and self.mode == "home":
             idx, t0 = self._card_press
@@ -2445,17 +2457,17 @@ class CareStarUI:
         self._press_start = None
         if self.mode == "listening":
             self._finish_listening()
-        elif self.mode == "chat":
+        elif self._chat_active:
             self._finish_chat_listening()
 
     def _finish_chat_listening(self):
         """「与您聊」松手：立即切到「请稍候」并结束录音"""
-        if self.mode != "chat":
+        if not self._chat_active:
             return
-        if self._chat_prompt is not None:
+        if self._chat_source == "nav" and self._nav_chat_prompt is not None:
             try:
-                if self._chat_prompt.get_text() in ("请说", "正在连接"):
-                    self._chat_prompt.set_text("请稍候")
+                if self._nav_chat_prompt.get_text() in ("请说", "正在连接"):
+                    self._nav_chat_prompt.set_text("请稍候")
             except Exception:
                 pass
         v = self._voice
@@ -2539,7 +2551,7 @@ class CareStarUI:
             pass
 
     def _on_chat_btn_press(self, info):
-        if self.mode not in ("nav", "bus") or self._chat_page is not None:
+        if self.mode not in ("nav", "bus") or self._chat_active:
             return
         self._chat_btn_pressed = info
         self._chat_press_start = _time.time()
@@ -2551,6 +2563,8 @@ class CareStarUI:
             self._chat_press_start = None
         if self.mode in ("nav", "bus"):
             self._paint_chat_btn(info, False)
+        if self._chat_active:
+            self._finish_chat_listening()
 
     def _reset_chat_buttons(self):
         self._chat_press_start = None
@@ -2559,72 +2573,52 @@ class CareStarUI:
             if info is not None:
                 self._paint_chat_btn(info, False)
 
+    def _clear_chat_overlay(self):
+        for t in (self._nav_chat_prompt, self._nav_chat_said, self._nav_chat_reply):
+            if t is not None:
+                try:
+                    t.set_visible(False)
+                except Exception:
+                    pass
+        if self._nav_chat_bg is not None:
+            try:
+                self._nav_chat_bg.add_flag(lv.OBJ_FLAG.HIDDEN)
+            except Exception:
+                pass
+
     def _start_chat(self):
-        """长按「与您聊」：打开语音对话页，接入语音模型并带上记忆"""
-        if self.mode not in ("nav", "bus") or self._chat_page is not None:
+        """长按「与您聊」：不覆盖页面；步行导航直接显示文字，公交/地铁仅语音播报"""
+        if self.mode not in ("nav", "bus") or self._chat_active:
             return
+        pressed = self._chat_btn_pressed
         self._reset_chat_buttons()
-        self._chat_return = (self.mode, self._transit_page is not None)
-        if self.mode == "bus" and self._bus_page is not None:
-            try:
-                self._bus_page.add_flag(lv.OBJ_FLAG.HIDDEN)
-            except Exception:
-                pass
+        if pressed is not None:
+            self._paint_chat_btn(pressed, True)   # 手指仍按住：保持蓝底白字直到松手
+        if self.mode == "bus":
+            self._chat_source = "bus"
         elif self._transit_page is not None:
-            try:
-                self._transit_page.add_flag(lv.OBJ_FLAG.HIDDEN)
-            except Exception:
-                pass
-        elif self._nav_page is not None:
-            try:
-                self._nav_page.add_flag(lv.OBJ_FLAG.HIDDEN)
-            except Exception:
-                pass
-        self.mode = "chat"
+            self._chat_source = "transit"
+        else:
+            self._chat_source = "nav"
+        self._chat_active = True
+        self._chat_busy = True
         self._press_start = None
         self._screen_latched = False
         self._pulse_t = _time.time()
         self._chat_touch_down = bool(getattr(self._ts, "pressed", False)) if self._ts is not None else False
-        self._chat_busy = True
-        page = lv.obj(self.scr)
-        page.set_pos(0, 0)
-        page.set_size(W, H)
-        page.set_style_bg_color(lv.color_hex(C_BLACK), 0)
-        page.set_style_bg_opa(lv.OPA.COVER, 0)
-        page.set_style_border_width(0, 0)
-        page.set_style_pad_all(0, 0)
-        self._no_scroll(page)
-        self._bind_screen_press(page)
-        self._chat_page = page
-        f = self.fonts
-        self._chat_texts = []
-        self._chat_texts.append(Text(page, f, "与您聊", "medium", 30, C_AMBER, 40, 24))
-        try:
-            with open(os.path.join(HERE, "assets", "ring_big.bin"), "rb") as fp:
-                rb = bytearray(fp.read())
-            self._keep.append(rb)
-            cv = lv.canvas(page)
-            cv.set_buffer(rb, 140, 140, lv.COLOR_FORMAT.RGB565)
-            cv.set_pos(250, 56)
-            try:
-                cv.remove_flag(lv.OBJ_FLAG.CLICKABLE)
-                cv.remove_flag(lv.OBJ_FLAG.SCROLLABLE)
-            except Exception:
-                pass
-            self._chat_ring_canvas = cv
-        except Exception:
-            self._chat_ring_canvas = None
-        self._chat_prompt = Text(page, f, "正在连接", "medium", 36, C_WHITE, 0, 0,
-                                 center=(320, 240), bg=C_BLACK)
-        self._chat_texts.append(self._chat_prompt)
-        self._chat_said = Text(page, f, " ", "regular", 26, C_WHITE, 40, 300, bg=C_BLACK)
-        self._chat_said.set_visible(False)
-        self._chat_texts.append(self._chat_said)
-        self._chat_reply = Text(page, f, " ", "regular", 28, C_AMBER, 40, 350, bg=C_BLACK)
-        self._chat_reply.set_visible(False)
-        self._chat_texts.append(self._chat_reply)
-        self._chat_texts.append(Text(page, f, "长按屏幕返回", "regular", 18, 0x666666, 0, 0,
-                                     center=(320, 448), bg=C_BLACK))
+        self._clear_chat_overlay()
+        if self._chat_source == "nav":
+            if self._nav_chat_bg is not None:
+                try:
+                    self._nav_chat_bg.remove_flag(lv.OBJ_FLAG.HIDDEN)
+                except Exception:
+                    pass
+            if self._nav_chat_prompt is not None:
+                try:
+                    self._nav_chat_prompt.set_text("正在连接")
+                    self._nav_chat_prompt.set_visible(True)
+                except Exception:
+                    pass
         with self._voice_lock:
             self._voice_q.clear()
         if self._voice is not None:
@@ -2638,62 +2632,25 @@ class CareStarUI:
         self._voice.start()
 
     def _clear_chat_page(self):
-        if self._chat_page is not None:
-            try:
-                lv.obj.delete(self._chat_page)
-            except Exception:
-                pass
-            self._chat_page = None
-        for t in self._chat_texts:
-            try:
-                self.fonts.widgets.remove(t)
-            except Exception:
-                pass
-        self._chat_texts = []
-        self._chat_prompt = None
-        self._chat_said = None
-        self._chat_reply = None
-        self._chat_ring_canvas = None
+        """清理「与您聊」状态与步行导航上的文字"""
+        self._clear_chat_overlay()
+        self._chat_active = False
+        self._chat_busy = False
+        self._chat_source = None
+        self._chat_press_start = None
+        self._chat_btn_pressed = None
+        self._chat_touch_down = False
 
     def _exit_chat(self):
-        """退出「与您聊」，回到原来的导航/乘车页面"""
-        if self.mode != "chat":
-            return
-        if self._voice is not None:
+        """结束「与您聊」（兼容旧调用）"""
+        if self._chat_active and self._voice is not None:
             try:
                 self._voice.stop_flag.set()
             except Exception:
                 pass
-            self._voice = None
-        self._session_id = None
-        with self._voice_lock:
-            self._voice_q.clear()
         self._clear_chat_page()
         self._reset_chat_buttons()
-        ret_mode, had_transit = self._chat_return or ("nav", False)
-        self.mode = "nav"
-        self._press_start = None
-        self._screen_latched = False
-        self._chat_touch_down = False
-        self._chat_busy = False
-        if ret_mode == "bus" and self._bus_page is not None:
-            self.mode = "bus"
-            try:
-                self._bus_page.remove_flag(lv.OBJ_FLAG.HIDDEN)
-            except Exception:
-                pass
-        elif had_transit and self._transit_page is not None:
-            try:
-                self._transit_page.remove_flag(lv.OBJ_FLAG.HIDDEN)
-            except Exception:
-                pass
-        elif self._nav_page is not None:
-            try:
-                self._nav_page.remove_flag(lv.OBJ_FLAG.HIDDEN)
-            except Exception:
-                pass
-            self._update_nav_ui()
-        self._chat_return = None
+
 
     # ---- 长按下方「今天想去哪儿？」3 秒：进入语音聆听（不以右侧预设地点为参考） ----
     def _start_voice_listen(self):
@@ -2704,6 +2661,7 @@ class CareStarUI:
         self._pending_places = None
         self._places_list = []
         self._switch_at = None
+        self._auto_home_at = None
         for w in self.home_widgets:
             try:
                 w.add_flag(lv.OBJ_FLAG.HIDDEN)
@@ -2740,6 +2698,7 @@ class CareStarUI:
         self._pending_places = None
         self._places_list = []
         self._switch_at = None
+        self._auto_home_at = None
         for w in self.home_widgets:
             try:
                 w.add_flag(lv.OBJ_FLAG.HIDDEN)
@@ -2798,6 +2757,7 @@ class CareStarUI:
         self._card_press = None
         self._screen_latched = False
         self._auto_exit_at = None
+        self._auto_home_at = None
         self.tap_layer.add_flag(lv.OBJ_FLAG.HIDDEN)
         self.txt_said.set_visible(False)
         self.txt_reply.set_visible(False)
@@ -2834,6 +2794,7 @@ class CareStarUI:
 
     def _show_places(self, places):
         self.mode = "places"
+        self._auto_home_at = None
         self._clear_places_page()
         self._clear_nav_page()
         self.txt_said.set_visible(False)
@@ -2935,6 +2896,7 @@ class CareStarUI:
         return self._obs_frame, self._obs_frame_t
 
     def _clear_nav_page(self):
+        self._clear_chat_overlay()
         self._nav_chat_btn = None
         self._chat_btns = []
         self._stop_obstacle_detector()
@@ -2957,6 +2919,10 @@ class CareStarUI:
             except Exception:
                 pass
         self._nav_texts = []
+        self._nav_chat_bg = None
+        self._nav_chat_prompt = None
+        self._nav_chat_said = None
+        self._nav_chat_reply = None
         self._nav_ticks = []
         self._nav_labels = []
         self._nav_target_line = None
@@ -3154,6 +3120,7 @@ class CareStarUI:
             return
         # 关闭摄像头与闪光灯
         self._clear_transit_page()
+        self._clear_chat_overlay()
         self._close_nav_camera()
         try:
             if self._flash_on or self._light is not None:
@@ -3239,13 +3206,13 @@ class CareStarUI:
         if to:
             line1 = ("请坐 %s 站" % via) if via else "请上车"
             ssize = 48
-            while ssize > 28 and 43 + text_px_width("在 %s 站下车" % to, ssize) > W - 16:
+            while ssize > 28 and 43 + text_px_width("在 %s 站下车" % to, ssize) > 400:
                 ssize -= 4
             add_at(line1, "medium", ssize, C_WHITE, 43, 297 + (70 - ssize) // 2)
             add_at("在 %s 站下车" % to, "medium", ssize, C_AMBER, 43, 367 + (70 - ssize) // 2)
 
         # 乘车页同样提供「与您聊」按钮
-        self._transit_chat_btn = self._make_chat_button(page, 430, 200)
+        self._transit_chat_btn = self._make_chat_button(page, 430, 332)
         self._speak_step()
 
     def _navigate_to(self, idx):
@@ -3447,6 +3414,33 @@ class CareStarUI:
         # 6) 「与您聊」按钮（指南针右上方）
         self._nav_chat_btn = self._make_chat_button(page, 430, 332)
 
+        # 7) 「与您聊」内联文字区（不覆盖导航页：语音输入与回复直接写在画面中部）
+        bg = lv.obj(page)
+        bg.set_pos(20, 146)
+        bg.set_size(600, 182)
+        bg.set_style_radius(0, 0)
+        bg.set_style_bg_color(lv.color_hex(C_BLACK), 0)
+        bg.set_style_bg_opa(190, 0)
+        bg.set_style_border_width(0, 0)
+        bg.set_style_pad_all(0, 0)
+        self._no_scroll(bg)
+        try:
+            bg.remove_flag(lv.OBJ_FLAG.CLICKABLE)
+        except Exception:
+            pass
+        bg.add_flag(lv.OBJ_FLAG.HIDDEN)
+        self._nav_chat_bg = bg
+        self._nav_chat_prompt = Text(page, f, "正在连接", "medium", 34, C_WHITE, 0, 0,
+                                     center=(320, 237), bg=0x000000)
+        self._nav_chat_prompt.set_visible(False)
+        self._nav_texts.append(self._nav_chat_prompt)
+        self._nav_chat_said = Text(page, f, " ", "regular", 24, C_WHITE, 44, 154, bg=0x000000)
+        self._nav_chat_said.set_visible(False)
+        self._nav_texts.append(self._nav_chat_said)
+        self._nav_chat_reply = Text(page, f, " ", "regular", 26, C_AMBER, 44, 224, bg=0x000000)
+        self._nav_chat_reply.set_visible(False)
+        self._nav_texts.append(self._nav_chat_reply)
+
         # 重置导航进度状态
         self._press_start = None
         self._screen_latched = False
@@ -3463,6 +3457,7 @@ class CareStarUI:
         self._bus_demo_done = False
         self._last_progress = 0.0
         self._auto_exit_at = None
+        self._auto_home_at = None
         self._dest = None
         try:
             loc = (place.get("location") or "").split(",")
@@ -3941,6 +3936,7 @@ class CareStarUI:
         self.mode = "bus"
         self._clear_places_page()
         self._clear_bus_page()
+        self._clear_chat_overlay()
         # 导航页先隐藏（保留摄像头与导航状态，长按继续时恢复）
         if self._nav_page is not None:
             try:
@@ -3998,12 +3994,13 @@ class CareStarUI:
         now = datetime.datetime.now()
         self._bus_texts.append(Text(page, f, "%02d : %02d" % (now.hour, now.minute), "regular", 28, C_AMBER, 508, 26))
 
-        # 线路列表：线路名 | 开往方向 | 参考到站时间
+        # 线路列表：线路名 | 开往方向 | 参考到站时间（右侧留出「与您聊」按钮位置）
         lines = stop.get("lines", [])[:5]
+        row_w = 380
         for i, ln in enumerate(lines):
             row = lv.obj(page)
             row.set_pos(40, 116 + i * 68)
-            row.set_size(W - 80, 58)
+            row.set_size(row_w, 58)
             row.set_style_radius(0, 0)
             row.set_style_bg_color(lv.color_hex(0x101010), 0)
             row.set_style_bg_opa(lv.OPA.COVER, 0)
@@ -4019,22 +4016,24 @@ class CareStarUI:
             except Exception:
                 pass
             name = ln.get("name", "")
-            if len(name) > 5:
-                name = name[:5] + "…"
-            self._bus_texts.append(Text(row, f, name, "medium", 26, C_AMBER, 20, 14))
+            if len(name) > 4:
+                name = name[:4] + "…"
+            self._bus_texts.append(Text(row, f, name, "medium", 24, C_AMBER, 14, 16))
             direction = ln.get("direction", "") or ""
             if direction:
-                if len(direction) > 10:
-                    direction = direction[:10] + "…"
-                self._bus_texts.append(Text(row, f, direction, "regular", 20, C_WHITE, 176, 18))
+                if len(direction) > 7:
+                    direction = direction[:7] + "…"
+                self._bus_texts.append(Text(row, f, direction, "regular", 18, C_WHITE, 124, 20))
             etatxt = "即将到站" if soon else "约 %d 分钟" % eta
-            wpx = text_px_width(etatxt, 24)
-            self._bus_texts.append(Text(row, f, etatxt, "medium" if soon else "regular", 24,
-                                        C_AMBER if soon else C_WHITE, W - 80 - 24 - wpx, 15))
+            # 估算宽度时空格按窄宽度计算（text_px_width 会把空格估得过宽导致与方向文字贴在一起）
+            wpx = int(sum(20 * (0.35 if ch == " " else (0.58 if ch.isdigit() else 0.95))
+                          for ch in etatxt))
+            self._bus_texts.append(Text(row, f, etatxt, "medium" if soon else "regular", 20,
+                                        C_AMBER if soon else C_WHITE, row_w - 12 - wpx, 18))
 
         self._bus_texts.append(Text(page, f, "到站时间按发车间隔估算，仅供参考", "regular", 16, 0x666666, 40, 452))
         # 公交站台页同样提供「与您聊」按钮
-        self._bus_chat_btn = self._make_chat_button(page, 310, 24)
+        self._bus_chat_btn = self._make_chat_button(page, 430, 332)
         # 按 ERD Bus_Information 上报各线路参考到站信息（供其他模块读取）
         if erd is not None:
             try:
@@ -4065,15 +4064,19 @@ class CareStarUI:
                 self._bus.publish(m["call"])
             elif t == "text":
                 said = m.get("text", "")
-                if self.mode == "chat":
-                    if self._chat_said is not None:
-                        self._chat_said.set_text(wrap_text(said, 18))
-                        self._chat_said.set_visible(True)
+                if self._chat_active:
+                    if self._chat_source == "nav":
+                        if self._nav_chat_prompt is not None:
+                            self._nav_chat_prompt.set_visible(False)
+                        if self._nav_chat_said is not None:
+                            self._nav_chat_said.set_text(wrap_text(said, 22))
+                            self._nav_chat_said.set_visible(True)
                     continue
                 self.mode = "result"
+                self._auto_home_at = None
                 self.txt_said.set_text(wrap_text(said, 13))
                 self.txt_said.set_visible(True)
-                self.txt_prompt.set_text("长按屏幕返回")
+                self.txt_prompt.set_text("请稍候")
                 self.txt_prompt.set_visible(True)
                 try:
                     self.ring_small.remove_flag(lv.OBJ_FLAG.HIDDEN)
@@ -4083,15 +4086,18 @@ class CareStarUI:
                 # 语音服务已就绪：进入「请说」
                 if self.mode == "listening":
                     self.txt_prompt.set_text("请说")
-                elif self.mode == "chat" and self._chat_prompt is not None:
-                    self._chat_prompt.set_text("请说")
+                elif (self._chat_active and self._chat_source == "nav"
+                      and self._nav_chat_prompt is not None):
+                    self._nav_chat_prompt.set_text("请说")
             elif t == "processing":
                 # 松手/静音收尾：进入转写与检索阶段
                 if self.mode == "listening":
                     self.txt_prompt.set_text("请稍候")
-                elif self.mode == "chat" and self._chat_prompt is not None:
-                    self._chat_prompt.set_text("请稍候")
+                elif (self._chat_active and self._chat_source == "nav"
+                      and self._nav_chat_prompt is not None):
+                    self._nav_chat_prompt.set_text("请稍候")
             elif t == "places":
+                self._auto_home_at = None
                 if len(m["places"]) == 1:
                     self._places_list = m["places"]
                     self._navigate_to(0)
@@ -4111,19 +4117,28 @@ class CareStarUI:
                 self._speak(m.get("text", ""))
             elif t == "reply":
                 reply = m.get("text", "")
-                if self.mode == "chat":
-                    if self._chat_reply is not None:
-                        self._chat_reply.set_text(wrap_text(reply, 18))
-                        self._chat_reply.set_visible(True)
-                    if self._chat_prompt is not None:
-                        self._chat_prompt.set_visible(False)
+                if self._chat_active:
+                    if self._chat_source == "nav":
+                        if self._nav_chat_prompt is not None:
+                            self._nav_chat_prompt.set_visible(False)
+                        if self._nav_chat_reply is not None:
+                            rtext = reply if len(reply) <= 60 else reply[:60] + "…"
+                            self._nav_chat_reply.set_text(wrap_text(rtext, 20))
+                            self._nav_chat_reply.set_visible(True)
                     self._chat_busy = False
+                    self._chat_active = False
                     self._press_start = None
+                    self._chat_touch_down = False
                     self._speak(reply, private=m.get("private", False))
                     continue
+                if self.mode == "listening":
+                    self.mode = "result"
                 self.ring_small.add_flag(lv.OBJ_FLAG.HIDDEN)
                 self.txt_reply.set_text(wrap_text(reply, 16))
                 self.txt_reply.set_visible(True)
+                self.txt_prompt.set_text("3秒后自动返回")
+                self.txt_prompt.set_visible(True)
+                self._auto_home_at = _time.time() + 3.0
                 self._speak(reply, private=m.get("private", False))
             elif t == "bus":
                 if self.mode == "nav":
@@ -4161,21 +4176,25 @@ class CareStarUI:
                             except Exception:
                                 pass
             elif t == "error":
-                if self.mode == "chat":
-                    if self._chat_reply is not None:
-                        self._chat_reply.set_text(wrap_text(m.get("text", ""), 18))
-                        self._chat_reply.set_visible(True)
-                    if self._chat_prompt is not None:
-                        self._chat_prompt.set_visible(False)
+                if self._chat_active:
+                    if self._chat_source == "nav":
+                        if self._nav_chat_prompt is not None:
+                            self._nav_chat_prompt.set_visible(False)
+                        if self._nav_chat_reply is not None:
+                            self._nav_chat_reply.set_text(wrap_text(m.get("text", ""), 20))
+                            self._nav_chat_reply.set_visible(True)
                     self._chat_busy = False
+                    self._chat_active = False
                     self._press_start = None
+                    self._chat_touch_down = False
                     self._speak(m.get("text", ""))
                     continue
                 self.mode = "result"
                 self.txt_said.set_text(wrap_text(m.get("text", ""), 13))
                 self.txt_said.set_visible(True)
-                self.txt_prompt.set_text("长按屏幕返回")
+                self.txt_prompt.set_text("3秒后自动返回")
                 self.txt_prompt.set_visible(True)
+                self._auto_home_at = _time.time() + 3.0
                 self._speak(m.get("text", ""))
                 try:
                     self.ring_small.remove_flag(lv.OBJ_FLAG.HIDDEN)

@@ -16,6 +16,9 @@
   <polygon points="579,43 573,53 577,53 575,60 583,50 579,50" fill="#FFFFFF"/>
   <rect x="402" y="20" width="136" height="70" fill="#D32F2F"/>
   <text x="470" y="65.8" fill="#FFFFFF" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="30" font-weight="500" text-anchor="middle">小心台阶</text>
+  <rect x="20" y="146" width="600" height="182" fill="#000000" fill-opacity="0.75"/>
+  <text x="44" y="175.1" fill="#FFFFFF" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="24" font-weight="400" text-anchor="start">我今天有点累</text>
+  <text x="44" y="246.9" fill="#FFB014" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="400" text-anchor="start">好的，我记住了。您慢慢走。</text>
   <rect x="430" y="332" width="170" height="56" fill="#000000" stroke="#000000" stroke-width="2"/>
   <text x="446" y="370.6" fill="#FFFFFF" font-family="'Source Han Sans CN','Noto Sans CJK SC','Microsoft YaHei',sans-serif" font-size="28" font-weight="500" text-anchor="start">与您聊</text>
 <circle cx="548" cy="360" r="14" fill="none" stroke="#0088FF" stroke-width="3"/>
