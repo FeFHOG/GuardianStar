@@ -3848,6 +3848,10 @@ class CareStarUI:
 
     def _stairs_worker(self, rgb):
         try:
+            try:
+                os.nice(10)   # 降低后台推理线程优先级，避免抢占摄像头/界面/语音的 CPU
+            except Exception:
+                pass
             import numpy as np
             try:
                 import cv2
@@ -3860,8 +3864,14 @@ class CareStarUI:
             import onnxruntime as ort
             if self._stairs_session is None:
                 so = ort.SessionOptions()
-                so.intra_op_num_threads = 2
+                so.intra_op_num_threads = 1
+                so.inter_op_num_threads = 1
+                so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
                 so.log_severity_level = 3
+                try:
+                    so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+                except Exception:
+                    pass
                 self._stairs_session = ort.InferenceSession(
                     STAIRS_MODEL, sess_options=so, providers=["CPUExecutionProvider"])
                 _dbg("stairs model loaded")
@@ -3936,7 +3946,7 @@ class CareStarUI:
                 pass
         now = _time.time()
         # 台阶识别：步行导航时每 10 秒调用一次 ONNX 模型（后台线程，不阻塞界面）
-        if (frame_rgb is not None and not self._arrived
+        if (frame_rgb is not None and not self._arrived and not self._chat_active
                 and now - self._stairs_last_t >= STAIRS_INTERVAL and not self._stairs_busy):
             self._stairs_last_t = now
             self._run_stairs_detect(frame_rgb)
