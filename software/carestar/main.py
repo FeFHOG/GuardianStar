@@ -31,6 +31,7 @@ import math
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time as _time
 import urllib.parse
@@ -2099,8 +2100,8 @@ class CareStarUI:
         self._nav_chat_reply = None
         self._nav_chat_hide_at = None
         self._auto_home_at = None
-        # 台阶识别（vision1.39Mv5.1.onnx）
-        self._stairs_session = None
+        # 台阶识别（vision1.39Mv5.1.onnx，独立子进程推理，用完退出释放内存）
+        self._stairs_proc = None
         self._stairs_busy = False
         self._stairs_last_t = 0.0
 
@@ -2623,6 +2624,7 @@ class CareStarUI:
         """长按「与您聊」：不覆盖页面；步行导航直接显示文字，公交/地铁仅语音播报"""
         if self.mode not in ("nav", "bus") or self._chat_active:
             return
+        self._stop_stairs_proc()   # 对话开始前终止后台台阶识别进程，释放 CPU/内存
         pressed = self._chat_btn_pressed
         self._reset_chat_buttons()
         if pressed is not None:
@@ -2988,6 +2990,7 @@ class CareStarUI:
         self._spoken_key = None
         self._stairs_last_t = 0.0
         self._stairs_busy = False
+        self._stop_stairs_proc()
         self._clear_bus_page()
 
     # ---- 闪光灯（启用摄像头时可用，右上角按钮） ----
@@ -3838,52 +3841,64 @@ class CareStarUI:
                 self._press_start = None
                 self._screen_latched = False
 
-    def _run_stairs_detect(self, rgb):
-        """后台运行台阶识别模型，识别到台阶（terrain>0）时复用障碍物提醒"""
-        if self._stairs_busy or not os.path.isfile(STAIRS_MODEL):
-            return
-        self._stairs_busy = True
-        frame = rgb.copy()
-        threading.Thread(target=self._stairs_worker, args=(frame,), daemon=True).start()
-
-    def _stairs_worker(self, rgb):
-        try:
+    def _stop_stairs_proc(self):
+        """终止正在运行的台阶识别子进程（对话/离开导航时释放内存与 CPU）"""
+        p = self._stairs_proc
+        self._stairs_proc = None
+        if p is not None:
             try:
-                os.nice(10)   # 降低后台推理线程优先级，避免抢占摄像头/界面/语音的 CPU
+                p.kill()
             except Exception:
                 pass
-            import numpy as np
+
+    def _run_stairs_detect(self, rgb):
+        """启动后台台阶识别子进程（单帧推理后退出释放内存），识别到台阶复用障碍物提醒"""
+        if self._stairs_busy or self._chat_active or not os.path.isfile(STAIRS_MODEL):
+            return
+        try:
+            frame_path = os.path.join(tempfile.gettempdir(), "carestar_stairs_frame.rgb")
+            rgb.tofile(frame_path)
+        except Exception as e:
+            _dbg("stairs frame save error:", repr(e))
+            return
+        self._stairs_busy = True
+        threading.Thread(target=self._stairs_worker, args=(frame_path,), daemon=True).start()
+
+    def _stairs_worker(self, frame_path):
+        proc = None
+        try:
             try:
-                import cv2
-                img = cv2.resize(rgb, (STAIRS_INPUT_W, STAIRS_INPUT_H),
-                                 interpolation=cv2.INTER_LINEAR)
+                os.nice(10)   # 子进程继承低优先级，避免抢占摄像头/界面/语音的 CPU
             except Exception:
-                from PIL import Image
-                img = np.asarray(Image.fromarray(rgb).resize(
-                    (STAIRS_INPUT_W, STAIRS_INPUT_H), Image.BILINEAR))
-            import onnxruntime as ort
-            if self._stairs_session is None:
-                so = ort.SessionOptions()
-                so.intra_op_num_threads = 1
-                so.inter_op_num_threads = 1
-                so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-                so.log_severity_level = 3
-                try:
-                    so.add_session_config_entry("session.intra_op.allow_spinning", "0")
-                except Exception:
-                    pass
-                self._stairs_session = ort.InferenceSession(
-                    STAIRS_MODEL, sess_options=so, providers=["CPUExecutionProvider"])
-                _dbg("stairs model loaded")
+                pass
+            import sys
+            cmd = [sys.executable, os.path.join(HERE, "stairs_worker.py"),
+                   STAIRS_MODEL, frame_path, str(W), str(H)]
             t0 = _time.time()
-            out = self._stairs_session.run(None, {"image": img[None, :, :, :]})
-            terrain = int(out[1][0]) if len(out) > 1 and len(out[1]) else 0
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    text=True, cwd=HERE)
+            self._stairs_proc = proc
+            out, _ = proc.communicate(timeout=25)
+            terrain = 0
+            for line in (out or "").strip().splitlines()[::-1]:
+                try:
+                    terrain = int(line.strip())
+                    break
+                except Exception:
+                    continue
             _dbg("stairs detect terrain=%d cost=%.2fs" % (terrain, _time.time() - t0))
-            if terrain > 0:
+            if terrain > 0 and not self._chat_active:
                 self._post_voice({"type": "obstacle", "kind": "steps", "terrain": terrain})
         except Exception as e:
             _dbg("stairs detect error:", repr(e))
+            try:
+                if proc is not None and proc.poll() is None:
+                    proc.kill()
+            except Exception:
+                pass
         finally:
+            if self._stairs_proc is proc:
+                self._stairs_proc = None
             self._stairs_busy = False
 
     def nav_step(self):
@@ -4304,6 +4319,10 @@ class CareStarUI:
                 self._speak(m.get("text", ""))
 
     def cleanup(self):
+        try:
+            self._stop_stairs_proc()
+        except Exception:
+            pass
         self.weather.stop()
         if self._voice is not None:
             try:
