@@ -32,10 +32,21 @@ public sealed partial class MainActivity : Activity
             Perform(() => Detail(item));
         else if (Connection.Load(this).Token.Length > 0)
         {
-            StartForegroundService(new Intent(this, typeof(AlertService)));
-            Perform(ShowDashboard);
+            Perform(async () =>
+            {
+                var started = TryStartMonitoring();
+                await ShowDashboard();
+                if (!started) status.Text = "告警服务未启动，请检查后台运行权限。";
+            });
         }
         else Welcome();
+    }
+
+    private bool TryStartMonitoring()
+    {
+        try { return StartForegroundService(new Intent(this, typeof(AlertService))) is not null; }
+        catch (Java.Lang.IllegalStateException) { return false; }
+        catch (Java.Lang.SecurityException) { return false; }
     }
 
     private void Perform(Func<Task> run) => _ = Guard(run);
@@ -140,8 +151,9 @@ public sealed partial class MainActivity : Activity
             && CheckSelfPermission(Android.Manifest.Permission.PostNotifications) != Permission.Granted)
             RequestPermissions([Android.Manifest.Permission.PostNotifications], 10);
         StopService(new Intent(this, typeof(AlertService)));
-        StartForegroundService(new Intent(this, typeof(AlertService)));
+        var started = TryStartMonitoring();
         await ShowDashboard();
+        if (!started) status.Text = "已绑定，但告警服务未启动，请检查后台运行权限。";
     }
 
     private void Scan()

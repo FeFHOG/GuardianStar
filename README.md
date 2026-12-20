@@ -196,6 +196,12 @@ find software/GuardianStar.Family/bin/Debug -iname '*-Signed.apk'
 
 将列出的签名 APK 复制到测试手机，或用 `adb install -r` 后接文件路径。打开连接设置，填写 Cloud 的 HTTPS 地址、设备编号和家属令牌，按需授权通知和定位。手机求助预案另需设备令牌。正式发布请使用独立的正式签名和发布构建，勿上传签名私钥。
 
+发布前请在干净的工作目录中一次完成 Release 构建。不要把单独执行 Compile 后的中间文件用于 APK 打包。v0.4 增量包曾丢失 MainActivity、扫码和告警服务的 JNI 入口，即使签名通过也无法启动。对当前双 ARM 架构的签名包执行以下检查，再在测试机上验证冷启动和保留绑定的覆盖升级。
+
+~~~bash
+python software/tests/check_family_apk.py "$APK"
+~~~
+
 <a id="model"></a>
 ## 5. 从训练权重运行中文路由
 
