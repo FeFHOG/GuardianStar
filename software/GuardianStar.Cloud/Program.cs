@@ -51,7 +51,7 @@ group.MapPost("/pairing", (HttpContext ctx, Pairing pairing) =>
 {
     ctx.Response.Headers.CacheControl = "no-store";
     return Results.Ok(pairing.Issue());
-});
+}).WithMetadata(new Role("device"));
 
 app.MapPost("/v1/pair", (HttpContext ctx, PairRequest input, Pairing pairing) =>
 {
