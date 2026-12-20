@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from . import alerts as alerts_mod
 from .alerts import Alerts, fresh_fix
 
 with patch.dict(sys.modules, {"maix_lvgl": Mock()}):
@@ -34,12 +35,12 @@ class AlertTests(unittest.TestCase):
 
     def test_partial_acceptance_and_ack(self):
         a, b = [self.board.report("PHYSICAL_SOS", {"held_ms": 2000}) for _ in range(2)]
-        with patch("software.carestar.alerts.request", return_value={"accepted":[a], "acknowledged":[]}) as send:
+        with patch.object(alerts_mod, "request", return_value={"accepted":[a], "acknowledged":[]}) as send:
             self.assertEqual(self.board.sync(), 1)
             self.assertEqual(set(send.call_args.args[1]), {"events"})
         self.assertEqual(self.board.store.active_alerts(), {a, b})
         self.assertEqual([e["event_id"] for e in self.board.store.pending()], [b])
-        with patch("software.carestar.alerts.request", return_value={"accepted":[b], "acknowledged":[a]}):
+        with patch.object(alerts_mod, "request", return_value={"accepted":[b], "acknowledged":[a]}):
             self.board.sync()
         self.assertEqual(self.board.store.active_alerts(), {b})
 
@@ -57,3 +58,46 @@ class AlertTests(unittest.TestCase):
     def test_demo_does_not_raise_alarm(self):
         self.assertIsNone(self.board.voice("我昨天摔倒了"))
         self.assertFalse(self.board.store.pending())
+
+    def test_profile_family_and_milestone(self):
+        profile = {"contacts": [{"id": "c1", "name": "周敏", "aliases": ["女儿"], "phone": "13800000000"}]}
+        reply = {"accepted": [], "acknowledged": [], "profile": profile, "profile_version": 1}
+        with patch.object(alerts_mod, "request", return_value=reply):
+            self.board.sync()
+        self.assertEqual(self.board.profile()["contacts"][0]["name"], "周敏")
+        answer = self.board.family_request("给女儿发消息说我到了")
+        self.assertIn("周敏", answer)
+        self.assertIn("我到了", answer)
+        self.assertIn("周敏", self.board.family_request("给女儿打个电话"))
+        self.assertIsNone(self.board.family_request("给邻居发消息说你好"))
+        self.board.milestone("DEPARTURE", "开始导航：公园")
+        kinds = [event["kind"] for event in self.board.store.pending()]
+        self.assertEqual(kinds.count("contact_message"), 1)
+        self.assertEqual(kinds.count("contact_call"), 1)
+        self.assertEqual(kinds.count("milestone"), 1)
+
+    def test_track_and_geofence(self):
+        profile = {"geofence": {"center": {"lat": 36.0, "lon": 120.0}, "radius_m": 100}}
+        with patch.object(alerts_mod, "request", return_value={"accepted": [], "acknowledged": [],
+                                                              "profile": profile, "profile_version": 2}):
+            self.board.sync()
+        now = time.time()
+        self.board.gps = lambda: SimpleNamespace(lat=36.0, lon=120.0, valid=True, updated=now)
+        self.board.sample_location()
+        self.assertEqual([event["kind"] for event in self.board.store.pending()], ["track"])
+        self.board.gps = lambda: SimpleNamespace(lat=36.1, lon=120.0, valid=True, updated=now)
+        self.board.sample_location()
+        pending = self.board.store.pending()
+        self.assertIn("alert", [event["kind"] for event in pending])
+        alert = next(event for event in pending if event["kind"] == "alert")
+        self.assertEqual(alert["data"]["sensor_type"], "GEOFENCE_EXIT")
+
+    def test_pairing_code(self):
+        code = "a1" * 24
+        with patch.object(alerts_mod, "request", return_value={"code": code, "expires_at": 0}) as call:
+            self.assertEqual(self.board.pairing_code(), "GS1:" + code)
+            self.assertTrue(call.call_args.args[0].endswith("/v1/devices/test/pairing"))
+        from . import pairing
+        matrix = pairing.qr_matrix("GS1:" + code)
+        self.assertEqual((len(matrix), len(matrix[0])), (33, 33))
+        self.assertIn("<svg", pairing.qr_svg(matrix))

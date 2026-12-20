@@ -29,6 +29,12 @@ python3 -m hardware.guardian.cam2_agent hardware/guardian/cam.local.toml
 - **心率**。BLE 支持标准 Heart Rate Service。有效读数可在松果屏幕上显示，并每 5 分钟同步。阈值可由部署方配置。此功能上传设备读数和配置规则触发结果。
 - **公交**。可配置 GTFS 静态 ZIP 加 GTFS-Realtime TripUpdates 地址，也支持自有 HTTPS JSON 数据源。JSON 接口收 `line_name`、可选站名和方向，以及可用的 `lat`／`lon`，返回 `candidates` 数组。每项含 `station_name`、`direction`、WGS84 `position`，以及可空的非负 `remain_mins`、`remain_stops`、`next_interval_mins`。无可用数据时会明确说明。
 
+### CareStar 独立应用的告警、绑定与回忆
+
+- CareStar 在 `run/alerts.json` 配置云端后，可独立上报跌倒/SOS、GPS 轨迹、围栏越界、导航里程碑与亲情消息，并接收家属配置与确认回执；家属端可查看告警、历史轨迹和响应。详见 [CareStar 说明](../software/carestar/README.md)。
+- 家属端扫码绑定：在设备上运行 `python3 pairing.py --png run/pairing.png`（或 `--svg`）向云端申请 24 小时一次性绑定码并生成二维码 `GS1:<code>`。
+- 家属端“家人回忆”页读取云端状态目录的 `guardianstar.json.demo-graph.json`；部署云端前在 CareStar 目录运行 `python3 life_archive.py --export-cloud-state /path/to/state/guardianstar.json` 生成演示档案。
+
 ## ASP.NET 云控
 
 用 .NET 10 启动 `software/GuardianStar.Cloud`，配置同一设备编号、两份不同的随机凭证和持久状态目录。`DeviceToken` 用于树莓派和授权的老人手机预案，`FamilyToken` 用于家属 App。`DeepSeekApiKey` 只供可选云端语音网关，现有树莓派主语音入口可直接调用 DeepSeek。短信／外呼及第三方推送通过可配置的 `AlertWebhook` HTTPS 地址接入，服务方应按 `Idempotency-Key` 去重。

@@ -267,16 +267,29 @@ CHAT_SYSTEM_PROMPT = ("你是“守护星”，一位陪伴老人的温暖语音
                       "不要加括号、表情或语气说明，不超过40个字。记住老人告诉您的事情，并在后续对话中使用。")
 
 
-def _chat_system_prompt():
-    """带最近对话记忆的系统提示词（实时对话模型用）"""
+def _chat_system_prompt(said=None):
+    """带最近对话记忆与人生档案要点的系统提示词（实时对话模型用）"""
     hist = _load_chat_history()
     lines = []
     for h in hist[-8:]:
         role = "老人" if h.get("role") == "user" else "守护星"
         lines.append("%s：%s" % (role, h.get("text", "")))
     prompt = CHAT_SYSTEM_PROMPT
+    try:
+        profile = companion.profile_summary()
+        if profile:
+            prompt += "\n老人的基本情况（来自本地人生档案，仅在相关时自然使用，不要编造）：\n" + "\n".join(profile)
+    except Exception:
+        pass
     if lines:
         prompt += "\n以下是你们最近的对话记忆，请结合它回答：\n" + "\n".join(lines)
+    if said:
+        try:
+            ctx = companion.context(said, limit=3)
+            if ctx:
+                prompt += "\n与当前话题可能相关的往事：\n" + "\n".join(ctx)
+        except Exception:
+            pass
     return prompt
 
 
@@ -323,7 +336,7 @@ def _chat_generate_reply(key, said):
     if reply:
         return reply
     if key:
-        prompt = _chat_system_prompt()
+        prompt = _chat_system_prompt(said)
         try:
             reply = call_v47(key, said, prompt)
         except Exception:
@@ -1367,8 +1380,21 @@ class VoiceSession(threading.Thread):
         self.post({"type": "reply", "text": answer, "private": True, "chat": self.chat})
         return True
 
+    def _handle_family(self, said):
+        """亲情消息/联系请求：交给云端同步给家属端"""
+        if ALERTS is None or self.stop_flag.is_set():
+            return False
+        try:
+            answer = ALERTS.family_request(said)
+        except Exception:
+            answer = None
+        if not answer:
+            return False
+        self.post({"type": "reply", "text": answer, "private": True, "chat": self.chat})
+        return True
+
     def _find_and_post(self, key, said):
-        if self._handle_safety(said):
+        if self._handle_safety(said) or self._handle_family(said):
             return
         _dbg("find_and_post chat=%s said=%r" % (self.chat, said))
         if self.stop_flag.is_set():
@@ -1429,7 +1455,7 @@ class VoiceSession(threading.Thread):
             self.post({"type": "error", "text": "没有听清，请再说一次"})
             return
         self.post({"type": "text", "text": said})
-        if self._handle_safety(said):
+        if self._handle_safety(said) or self._handle_family(said):
             return
         reply = _chat_generate_reply(key, said)
         if self.stop_flag.is_set():
@@ -1637,7 +1663,7 @@ class VoiceSession(threading.Thread):
                     break
             _dbg("chat realtime result user=%r reply=%r wait=%.2fs total=%.2fs" % (
                 user_text, reply_text, _time.time() - t_send_done, _time.time() - t_start))
-            if user_text and self._handle_safety(user_text):
+            if user_text and (self._handle_safety(user_text) or self._handle_family(user_text)):
                 return
             if not reply_text:
                 raise RuntimeError("empty reply")
@@ -2356,7 +2382,15 @@ class CareStarUI:
         self._nav_gps_text = None
         self._nav_arrows = {}
         self._dest = None
+        self._dest_name = ""
         self._nav_steps = []
+        self._press_xy = None
+        self._pairing_page = None
+        self._pairing_texts = []
+        self._pairing_status = None
+        self._pairing_canvas = None
+        self._pairing_buf = None
+        self._pairing_at = 0.0
         self._step_idx = 0
         self._step_action = ""
         self._arrived = False
@@ -2854,6 +2888,7 @@ class CareStarUI:
             if self._ts.pressed:
                 if self._press_start is None and getattr(self._ts, "x", 0) < COL_X:
                     self._press_start = now
+                    self._press_xy = (getattr(self._ts, "x", 0), getattr(self._ts, "y", 0))
                     _dbg("press start by poll")
             elif self._press_start is not None:
                 self._on_press_end()
@@ -2894,8 +2929,13 @@ class CareStarUI:
             if now - self._press_start >= need:
                 self._press_start = None
                 if self.mode == "home":
-                    _dbg("long-press home -> listen")
-                    self._start_voice_listen()
+                    xy = self._press_xy or (0, 0)
+                    if xy[1] < 150 and xy[0] < COL_X:
+                        _dbg("long-press top-left -> pairing")
+                        self._show_pairing_page()
+                    else:
+                        _dbg("long-press home -> listen")
+                        self._start_voice_listen()
                 elif self.mode in ("nav", "bus"):
                     if not self._chat_active:
                         _dbg("long-press screen -> skip step")
@@ -2957,11 +2997,16 @@ class CareStarUI:
 
     def _on_press_start(self, e=None):
         self._press_start = _time.time()
+        if self._ts is not None:
+            self._press_xy = (getattr(self._ts, "x", 0), getattr(self._ts, "y", 0))
+        else:
+            self._press_xy = None
         _dbg("press start mode=", self.mode)
 
     def _on_press_end(self, e=None):
         _dbg("press end mode=", self.mode)
         self._press_start = None
+        self._press_xy = None
         if self.mode == "listening":
             self._finish_listening()
         elif self._chat_active:
@@ -3236,6 +3281,109 @@ class CareStarUI:
         else:
             self._post_voice({"type": "error", "trace": trace, "text": "未查找到相关地点，请换个说法再试试"})
 
+    # ---- 首页左上角长按 3 秒：家属扫码绑定页 ----
+    def _clear_pairing_page(self):
+        if self._pairing_page is not None:
+            try:
+                lv.obj.delete(self._pairing_page)
+            except Exception:
+                pass
+            self._pairing_page = None
+        for t in self._pairing_texts:
+            try:
+                self.fonts.widgets.remove(t)
+            except Exception:
+                pass
+        self._pairing_texts = []
+        self._pairing_status = None
+        self._pairing_canvas = None
+        self._pairing_buf = None
+
+    def _show_pairing_page(self):
+        if self.mode != "home":
+            return
+        if ALERTS is None:
+            self._speak("未配置告警服务，无法申请绑定码")
+            return
+        self._card_hold_reset()
+        self._clear_pairing_page()
+        self.mode = "pairing"
+        self._press_start = None
+        self._press_xy = None
+        self._pairing_at = _time.time()
+        page = lv.obj(self.scr)
+        page.set_pos(0, 0)
+        page.set_size(W, H)
+        page.set_style_bg_color(lv.color_hex(C_BLACK), 0)
+        page.set_style_bg_opa(lv.OPA.COVER, 0)
+        page.set_style_border_width(0, 0)
+        page.set_style_pad_all(0, 0)
+        self._no_scroll(page)
+        page.add_flag(lv.OBJ_FLAG.CLICKABLE)
+        page.add_event_cb(lambda e: self._go_home() if _time.time() - self._pairing_at > 0.5 else None,
+                          lv.EVENT.CLICKED, None)
+        self._pairing_page = page
+        f = self.fonts
+        t1 = Text(page, f, "家属扫码绑定", "medium", 36, C_WHITE, 40, 24, bg=C_BLACK)
+        self._pairing_texts.append(t1)
+        t2 = Text(page, f, "请用家属端扫描下方二维码", "regular", 24, C_MUTED, 40, 74, bg=C_BLACK)
+        self._pairing_texts.append(t2)
+        self._pairing_buf = bytearray(328 * 328 * 2)
+        self._keep.append(self._pairing_buf)
+        cv = lv.canvas(page)
+        cv.set_buffer(self._pairing_buf, 328, 328, lv.COLOR_FORMAT.RGB565)
+        cv.set_pos(156, 104)
+        try:
+            cv.remove_flag(lv.OBJ_FLAG.CLICKABLE)
+            cv.remove_flag(lv.OBJ_FLAG.SCROLLABLE)
+        except Exception:
+            pass
+        self._pairing_canvas = cv
+        self._pairing_status = Text(page, f, "正在申请绑定码…", "regular", 26, C_AMBER, 40, 440, bg=C_BLACK)
+        self._pairing_texts.append(self._pairing_status)
+        threading.Thread(target=self._pairing_worker, daemon=True).start()
+
+    def _pairing_worker(self):
+        try:
+            code = ALERTS.pairing_code() if ALERTS is not None else ""
+            self._post_voice({"type": "pairing", "code": code})
+        except Exception as exc:
+            self._post_voice({"type": "pairing", "error": str(exc)[:40]})
+
+    def _show_pairing_result(self, msg):
+        if self.mode != "pairing":
+            return
+        if msg.get("error"):
+            if self._pairing_status is not None:
+                self._pairing_status.set_text(wrap_text("申请失败：" + msg["error"], 14))
+            return
+        code = msg.get("code", "")
+        try:
+            if __package__:
+                from .pairing import qr_matrix
+            else:
+                from pairing import qr_matrix
+            matrix = qr_matrix(code)
+            import numpy as np
+            cell, border = 8, 4
+            dim = (len(matrix) + border * 2) * cell
+            arr = np.full((dim, dim), 0xFFFF, dtype="<u2")
+            for y, row in enumerate(matrix):
+                for x, dark in enumerate(row):
+                    if dark:
+                        y0 = (y + border) * cell
+                        x0 = (x + border) * cell
+                        arr[y0:y0 + cell, x0:x0 + cell] = 0x0000
+            if self._pairing_buf is not None and self._pairing_canvas is not None:
+                self._pairing_buf[:] = arr.astype("<u2").tobytes()
+                self._pairing_canvas.invalidate()
+            if self._pairing_status is not None:
+                self._pairing_status.set_text("绑定码 24 小时内有效，仅可使用一次")
+        except Exception as exc:
+            _dbg("pairing qr failed:", repr(exc))
+            if self._pairing_status is not None:
+                self._pairing_status.set_text("二维码生成失败，请重试")
+
     # ---- 返回首页，清理所有中间页面 ----
     def _go_home(self):
         _dbg("go_home from mode=", self.mode)
@@ -3252,11 +3400,13 @@ class CareStarUI:
         self._clear_places_page()
         self._clear_nav_page()
         self._clear_bus_page()
+        self._clear_pairing_page()
         self.mode = "home"
         self.last_user = _time.time()
         self._pending_places = None
         self._switch_at = None
         self._press_start = None
+        self._press_xy = None
         self._card_press = None
         self._screen_latched = False
         self._auto_exit_at = None
@@ -3552,10 +3702,16 @@ class CareStarUI:
 
     def _on_arrived(self):
         """到达目的地：提示左/右侧，并准备自动退出导航"""
+        first = not self._arrived
         self._arrived = True
         _dbg("arrived:", self._arrival_message())
         if self._auto_exit_at is None:
             self._auto_exit_at = _time.time() + 6.0
+        if first and ALERTS is not None:
+            try:
+                ALERTS.milestone("SAFE_ARRIVAL", "已到达：%s" % (getattr(self, "_dest_name", "") or "目的地"))
+            except Exception:
+                pass
         self._update_nav_ui()
         try:
             self._speak_step()
@@ -3978,6 +4134,12 @@ class CareStarUI:
             self._dest = (float(loc[1]), float(loc[0]))   # (lat, lng)
         except Exception:
             self._dest = None
+        self._dest_name = place.get("name") or ""
+        if ALERTS is not None:
+            try:
+                ALERTS.milestone("DEPARTURE", "开始导航：%s" % self._dest_name)
+            except Exception:
+                pass
 
         self._update_nav_ui()
         threading.Thread(target=self._plan_nav, args=(place,), daemon=True).start()
@@ -4654,6 +4816,8 @@ class CareStarUI:
             elif t == "bus":
                 if self.mode == "nav":
                     self._show_bus(m.get("stop") or {})
+            elif t == "pairing":
+                self._show_pairing_result(m)
             elif t == "obstacle":
                 if self.mode == "nav" and self._nav_page is not None and self._transit_page is None:
                     kind = m.get("kind")
@@ -4738,6 +4902,10 @@ class CareStarUI:
             pass
         try:
             self._clear_chat_page()
+        except Exception:
+            pass
+        try:
+            self._clear_pairing_page()
         except Exception:
             pass
         if GPS_DEV is not None:

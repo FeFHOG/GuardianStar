@@ -74,9 +74,18 @@ def build():
 
 
 def install(data, directory):
-    from companion import open_graph
-    directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+    if __package__:
+        from .companion import open_graph
+    else:
+        from companion import open_graph
+    directory = Path(directory)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if (directory / "enabled").exists():
+        raise FileExistsError("已有图谱，跳过写入")
     graph = open_graph(directory)
+    with graph.store.db() as db:
+        if db.execute("SELECT COUNT(*) FROM kg_nodes").fetchone()[0]:
+            raise FileExistsError("已有图谱，跳过写入")
     by_id = {n["node_id"]:n for n in data["nodes"]}
     # Keep each import below Graph.remember's 30-node and 40-edge caps.
     chunks = []
@@ -101,12 +110,19 @@ def install(data, directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--export", type=Path)
-    parser.add_argument("--install-new", type=Path)
+    parser.add_argument("--export", type=Path, help="导出图谱 JSON（家属端回忆档案）")
+    parser.add_argument("--install-new", type=Path, help="安装到新的演示图谱目录")
+    parser.add_argument("--export-cloud-state", type=Path,
+                        help="写入云端 StatePath 对应的 .demo-graph.json 供家属端回忆页读取")
     args = parser.parse_args()
     data = build()
     if args.export:
         args.export.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf8")
+    if args.export_cloud_state:
+        target = Path(str(args.export_cloud_state) + ".demo-graph.json")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf8")
+        print("demo graph ->", target)
     if args.install_new:
         install(data, args.install_new)
     from collections import Counter

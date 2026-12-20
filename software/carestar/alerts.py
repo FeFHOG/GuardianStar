@@ -1,5 +1,6 @@
-"""CareStar safety reporting. No microphone, display or network listener of its own."""
+"""CareStar safety reporting and cloud sync. No microphone, display or network listener of its own."""
 import json
+import re
 import sys
 import threading
 import time
@@ -12,7 +13,7 @@ if installed.is_dir() and str(installed) not in sys.path:
     sys.path.append(str(installed))
 
 from hardware.guardian.common import now_ms, request
-from hardware.guardian.safety import FallDetector, Safety
+from hardware.guardian.safety import FallDetector, Geofence, Safety
 from hardware.guardian.storage import Store
 
 
@@ -36,14 +37,21 @@ class Alerts:
         self.token = config["device_token"].strip()
         if not device or len(self.token) < 24:
             raise ValueError("请检查设备 ID 和令牌")
-        self.url = base + "/v1/devices/" + quote(device, safe="") + "/sync"
+        self.base = base
+        self.device = device
+        self.gps = gps
+        prefix = base + "/v1/devices/" + quote(device, safe="")
+        self.url = prefix + "/sync"
+        self.pair_url = prefix + "/pairing"
         self.key_code = config.get("sos_key_code", 352)
         self.store = Store(directory / "alerts.sqlite3")
         self.stop = threading.Event()
         self.wake = threading.Event()
         self.speak = speak
-        self.safety = Safety(self.store, self, lambda: fresh_fix(gps()))
+        self.safety = Safety(self.store, self, lambda: fresh_fix(self.gps()))
         self.detector = FallDetector()
+        self.geofence = Geofence(self.store)
+        self._last_track = 0.0
 
     def say(self, text, **options):
         if options.get("priority") == 1:
@@ -53,10 +61,38 @@ class Alerts:
         except Exception as exc:
             print("告警播报失败", type(exc).__name__, flush=True)
 
+    def profile(self):
+        value = self.store.get("profile", {})
+        return value if isinstance(value, dict) else {}
+
+    def _apply_profile(self, reply):
+        """保存云端下发的家属配置（联系人、围栏、禁忌词等）"""
+        if not isinstance(reply, dict):
+            return False
+        profile = reply.get("profile")
+        version = reply.get("profile_version")
+        if not isinstance(profile, dict):
+            return False
+        old = self.profile()
+        old_version = self.store.get("profile_version", -1)
+        if profile == old and (not isinstance(version, int) or version == old_version):
+            return False
+        self.store.set("profile", profile)
+        if isinstance(version, int):
+            self.store.set("profile_version", version)
+        return True
+
+    def enqueue(self, kind, data, timestamp_ms=None):
+        event_id = uuid4().hex
+        self.store.enqueue(event_id, kind, data, timestamp_ms)
+        self.wake.set()
+        return event_id
+
     def report(self, sensor_type, metrics):
         event = dict(trace_id=uuid4().hex, sensor_type=sensor_type, metrics=metrics,
                      source="pinecam", timestamp_ms=now_ms(), position=self.safety.location())
         self.safety.event(event)
+        self.wake.set()
         return event["trace_id"]
 
     def sample(self, values, seconds):
@@ -70,13 +106,66 @@ class Alerts:
             return None
         return "正在尝试通知家属。" if self.safety.busy() else "好的，已取消这次跌倒提醒。"
 
+    def milestone(self, kind, text, position=None):
+        """行程节点上报（家属端历史轨迹页展示）"""
+        data = {"type": kind, "text": text, "timestamp_ms": now_ms()}
+        if position is not None:
+            data["position"] = position
+        return self.enqueue("milestone", data)
+
+    def family_request(self, said):
+        """识别“给X发消息/说/告诉/打电话”等亲情联系请求，返回给老人的回话"""
+        contacts = [c for c in (self.profile().get("contacts") or []) if isinstance(c, dict)]
+        if not contacts:
+            return None
+        text = "".join(str(said).split()).strip("，。！？!?.")
+        if not text:
+            return None
+        matched = None
+        for contact in contacts:
+            names = [contact.get("name")] + list(contact.get("aliases") or [])
+            for name in names:
+                if isinstance(name, str) and name.strip() and name.strip() in text:
+                    if matched is None or len(name.strip()) > len(matched[0]):
+                        matched = (name.strip(), contact)
+        if matched is None:
+            return None
+        name, contact = matched
+        esc = re.escape(name)
+        base = {"contact_name": contact.get("name", name), "contact_id": contact.get("id", ""),
+                "phone": contact.get("phone", "")}
+        if re.match(r"^(?:请|麻烦|帮我)?(?:给|跟|向|呼叫|打给)?" + esc + r"(?:打个?电话|通话|呼叫)$", text):
+            self.enqueue("contact_call", {**base, "call_type": "audio"})
+            return "好的，已通知%s，家人会尽快联系您。" % base["contact_name"]
+        msg = re.match(r"^(?:请|麻烦|帮我)?(?:给|跟|向)?" + esc
+                       + r"(?:发(?:个|条|一条)?(?:消息|语音|短信)|带个?口信)(?:说|讲|内容是|内容)?(?P<content>.+)$", text)
+        if msg is None:
+            msg = re.match(r"^(?:请|麻烦|帮我)?告诉" + esc + r"(?:说|讲)?(?P<content>.+)$", text)
+        if msg is not None:
+            content = msg.group("content").strip("，。！？!?.")
+            if not content:
+                return None
+            self.enqueue("contact_message", {**base, "content": content, "msg_type": "voice"})
+            return "好的，已给%s留言：%s" % (base["contact_name"], content)
+        return None
+
+    def pairing_code(self):
+        """向云端申请一次性家属绑定码，返回家属端可识别的 GS1: 前缀字符串"""
+        reply = request(self.pair_url, {}, self.token, timeout=4)
+        code = reply.get("code") if isinstance(reply, dict) else None
+        if not isinstance(code, str) or len(code) != 48 or any(c not in "0123456789abcdefABCDEF" for c in code):
+            raise ValueError("云端返回的绑定码无效")
+        return "GS1:" + code.lower()
+
     def sync(self):
         batch = self.store.pending(50)
         reply = request(self.url, {"events": batch}, self.token, timeout=4)
-        accepted = set(reply["accepted"]) & {event["event_id"] for event in batch}
+        accepted = set(reply.get("accepted") or []) & {event["event_id"] for event in batch}
         if accepted:
             self.store.sent(accepted)
-        ack = self.store.active_alerts().intersection(reply["acknowledged"])
+        if self._apply_profile(reply):
+            print("家属配置已同步", flush=True)
+        ack = self.store.active_alerts().intersection(reply.get("acknowledged") or [])
         if ack:
             self.safety.tick(ack)
             self.say("家属已确认收到告警。")
@@ -97,6 +186,30 @@ class Alerts:
                 wait = delay
                 delay = min(30, delay * 2)
             self.wake.wait(wait)
+
+    def sample_location(self):
+        """采样一次定位：有效时上报轨迹，并按家属配置的电子围栏检查越界"""
+        fix = fresh_fix(self.gps())
+        if fix is None:
+            return None
+        fence = self.profile().get("geofence")
+        if isinstance(fence, dict):
+            fault = self.geofence.update(fix, fence)
+            if fault:
+                self.safety.event(fault)
+        now = time.time()
+        if now - self._last_track >= 10.0:
+            self._last_track = now
+            self.enqueue("track", dict(fix), fix["timestamp_ms"])
+        return fix
+
+    def _location(self):
+        while not self.stop.is_set():
+            try:
+                self.sample_location()
+            except Exception as exc:
+                print("定位上报失败", type(exc).__name__, flush=True)
+            self.stop.wait(2.0)
 
     def _monitor(self):
         pressed = threading.Event()
@@ -133,7 +246,7 @@ class Alerts:
                 self.stop.wait(10)
 
     def start(self):
-        for target in (self._monitor, self._upload, self._motion):
+        for target in (self._monitor, self._upload, self._motion, self._location):
             threading.Thread(target=target, daemon=True).start()
 
     def close(self):

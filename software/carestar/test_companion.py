@@ -39,3 +39,11 @@ class CompanionTests(unittest.TestCase):
 
     def test_urgent(self):
         self.assertIn("急救", self.chat.answer("摔了以后站不起来"))
+
+    def test_life_archive_stories(self):
+        self.assertIn("周敏", self.chat.answer("我女儿叫什么"))
+        self.assertIn("陈小禾", self.chat.answer("我外孙女叫什么"))
+        self.assertIn("蓝袖套", self.chat.answer("我在信用社第一天上班怎么样"))
+        self.assertIn("黑白合影", self.chat.answer("讲讲我结婚那年的事"))
+        self.assertTrue(self.chat.context("老算盘"))
+        self.assertTrue(self.chat.profile_summary())

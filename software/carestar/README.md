@@ -105,22 +105,40 @@ Windows/Linux 上安装 Python 3.13、`maix-lvgl==0.1.1`、`pillow` 后可直接
 - 高德地图 Web 服务：地点检索 `place/text`、周边公交站 `place/around`、步行 `direction/walking`、公交 `direction/transit/integrated`、公交线路 `bus/linename`
 - 天气：Open-Meteo
 
-## Luna 演示图谱
+## Luna 演示图谱 / 人生档案
 
-演示档案是虚构的林秀兰，包含 10 个节点和 12 条关系。使用仓库 hardware/guardian 下的 memory、storage、common 和板上的 cryptography，板端模块目录为 /root/guardianstar-merged。无需运行 board_main。独立数据目录为 /maixapp/apps/carestar/run/luna-demo-v1，不与其他档案合并。
+演示档案是虚构的林秀兰，人生档案（life_archive.py + life_stories.txt）包含 11 位家人乡亲、7 个地点、10 件老物件、5 个年代篇章、47 段回忆和 240 条关系。使用仓库 hardware/guardian 下的 memory、storage、common 和板上的 cryptography，板端模块目录为 /root/guardianstar-merged。无需运行 board_main。独立数据目录为 /maixapp/apps/carestar/run/luna-demo-v1，不与其他档案合并。
 
 首次安装可在 CareStar 目录执行 python3 seed_demo.py，已有节点时拒绝覆盖。将 run/luna-demo-v1/enabled 改名为 disabled 即可停用，改回即可恢复。请在实际使用者接手前停用虚构档案。勿提交 run 目录或设备密钥。
 
-长按首页语音按钮说话，松开后等候；普通对话回复显示后 3 秒自动返回首页，再说下一句。三分钟内可用“后来呢”继续同一话题。示例提问包括“今天去哪里好”“我年轻时在哪工作”“后来呢”“我老伴叫什么”“我有什么爱好”。摔倒日期固定为 2026-12-18，只有板上当地日期为 2026-12-19 才会用“昨天”作出提醒。明确说“去中心医院”仍走导航。这里使用话题规则和图谱事实生成回复，不自动写入新经历。未命中的说法仍可能进入原有在线地点提取。
+长按首页语音按钮说话，松开后等候；普通对话回复显示后 3 秒自动返回首页，再说下一句。三分钟内可用“后来呢/接着/还有呢”继续同一话题或沿“回望”关系续讲。示例提问包括“今天去哪里好”“我女儿叫什么”“我外孙女叫什么”“我在信用社第一天上班怎么样”“讲讲我结婚那年的事”“我年轻时在哪工作”“我有什么爱好”。摔倒日期固定为 2026-12-18，只有板上当地日期为 2026-12-19 才会用“昨天”作出提醒。明确说“去中心医院”仍走导航。这里使用本地加密图谱检索（两跳关系 + 禁忌词过滤）与话题规则生成回复，不自动写入新经历；「与您聊」在线模型会带上基础档案与相关往事要点。未命中的说法仍可能进入原有在线地点提取。
+
+家属端“家人回忆”页读取云端 `GET /v1/devices/{id}/demo-memories`，对应云端状态目录的 `guardianstar.json.demo-graph.json`。部署云端前在 CareStar 目录执行：
+
+    python3 life_archive.py --export-cloud-state /path/to/state/guardianstar.json
+
+即可生成与手机端回忆页、章节筛选、搜索和关联回忆一致的数据。
 
 
-## 跌倒与 SOS 家属告警
+## 跌倒、SOS 与云端同步
 
 CareStar 复用 hardware/guardian 下的 common.py、integration.py、safety.py、storage.py。松果 CAM 的已安装模块路径为 /root/guardianstar-merged/hardware/guardian，也可以将 hardware 目录放在 CareStar 目录下。只启动 CareStar，不另起 board_main。没有配置时，程序记录“设备告警未启用”并继续运行其他功能。
 
 1. 云端运行软件目录中的 GuardianStar.Cloud，配置 DeviceId、DeviceToken、FamilyToken，两个令牌必须不同且分别至少 24 个字符。使用 HTTPS，反向代理需要支持 /updates 的 WebSocket 升级。当前服务实例只接受一个 DeviceId。
 2. 在 /maixapp/apps/carestar 下将 alerts.example.json 复制为 run/alerts.json，文件权限设为 600。填写 HTTPS 服务根地址、相同的设备编号和 DeviceToken，不要在板上保存 FamilyToken。SOS 按键码默认 352，需按实板核对。重启 CareStar。
-3. Android 家属端在连接设置填入同一服务根地址、编号和 FamilyToken，保存并开启告警，允许通知。前台监护服务通过 WebSocket 收取事件，重新连接后从已保存的游标补收。若系统终止监护服务或关闭通知，不能保证实时弹出提醒。
+3. Android 家属端在连接设置填入同一服务根地址、编号和 FamilyToken，保存并开启告警，允许通知；也可用绑定二维码自动填写。前台监护服务通过 WebSocket 收取事件，重新连接后从已保存的游标补收。若系统终止监护服务或关闭通知，不能保证实时弹出提醒。
 4. IMU 上报疑似跌倒时，设备本地询问。15 秒内可通过原有语音入口说“我没事”取消，或说“救命”提前上报。恢复姿态并走动 5 步也可取消等待。超时仍未取消将发送疑似跌倒告警。SOS 键长按 2 秒直接上报。普通聊天和演示图谱中的摔倒记忆不触发通知。
-5. 设备将事件先写入 run/alerts.sqlite3，再向 /v1/devices/{id}/sync 发送。只附加 30 秒内有效的 GPS 定位，不使用导航模拟坐标。该上报器不上传音频、照片或聊天记录。手动保护本地队列和云端状态文件，其中含敏感信息。网络恢复后重发未签收事件，云端按 event_id 去重。云端接收成功和家属响应分开处理，家属点击“确认已响应”后，云端发布 alert_ack，设备在下一轮同步时解除对应提醒。
+5. 设备将事件先写入 run/alerts.sqlite3，再向 /v1/devices/{id}/sync 发送。除告警外，还会上报：有效 GPS 定位（10 秒一条轨迹，用于家属端历史轨迹页）、按家属配置围栏产生的越界告警、导航开始/到达里程碑（milestone）、以及语音“给女儿发消息说……”/“给女儿打电话”产生的亲情消息与联系请求。云端同步回复中的家属配置（联系人、围栏、禁忌词、每周回忆等）保存在本地 alerts.sqlite3 的 profile 中。只附加 30 秒内有效的 GPS 定位，不使用导航模拟坐标。该上报器不上传音频、照片或聊天记录。手动保护本地队列和云端状态文件，其中含敏感信息。网络恢复后重发未签收事件，云端按 event_id 去重。云端接收成功和家属响应分开处理，家属点击“确认已响应”后，云端发布 alert_ack，设备在下一轮同步时解除对应提醒。
 6. 在仓库根目录用 Python 3.11+ 和 .NET 10 SDK 运行 python -m software.tests.alert_smoke。仅连接临时本机服务，使用随机令牌和独立数据库。该测试加载家属端的 AlertStream 与 AlertText，不需要实机。上板后用受控模拟信号验证实际 IMU 方向、按键码、语音响应时间、断网补发、Android 通知权限和确认回传，勿让真人模拟摔倒。
+
+### 手机扫码绑定
+
+家属端支持扫描二维码（格式 `GS1:<48 位十六进制>`）自动绑定。有两种方式获取绑定二维码：
+
+- **设备屏幕**：在首页左上角时间/天气区域长按 3 秒，CareStar 向云端 `POST /v1/devices/{id}/pairing` 申请一次性绑定码并全屏显示二维码；轻触屏幕返回首页。
+- **命令行/电脑**：在设备上执行以下命令，生成二维码图片供另一块屏幕或相册识别：
+
+    python3 pairing.py --png run/pairing.png
+    python3 pairing.py --svg run/pairing.svg
+
+家属端可用“扫码绑定”直接扫描屏幕上的二维码，或保存图片后用“从相册识别”。绑定码 24 小时内有效、仅可使用一次，过期或使用后需重新申请；二维码只包含服务端下发的一次性码，不含 DeviceToken 或 FamilyToken。
